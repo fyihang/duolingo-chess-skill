@@ -1,0 +1,112 @@
+# Duolingo Chess Skill & 独立自动下棋工具
+
+[English](./README.md) | **简体中文** | [Français](./README.fr.md)
+
+一套 **「终端独立高速运行 + 可复用 Agent Skill」二合一** 的 Duolingo 国际象棋自动化项目，基于前置应用 **[Pinky](https://github.com/DIYgod/pinky) MCP**、本地像素识盘与常驻 **Stockfish** UCI 引擎构建。
+
+> **环境与前置依赖说明**
+> - **构建与验证环境**：本项目基于 **Mac + iPhone** 环境构建与实测（macOS 运行 Pinky 与 Stockfish，连接真机 iPhone 上的 Duolingo iOS 客户端）。
+> - **前置应用**：必须先安装并配置 **[Pinky](https://github.com/DIYgod/pinky)**（`Pinky.app`）。Pinky 提供本地 stdio MCP 服务与实时可视化监管，你在电脑窗口里可以随时查看每一步操作、批准授权或点击 Stop 接管手机。
+> - **暂不自动安装**：本仓库将 `SKILL.md` 与脚本保留在项目目录内，不会改动 `~/.gemini`。当你需要注册为全局 Skill 时，手动执行一次 `./install-skill.sh` 即可。
+
+---
+
+## 项目结构
+
+```text
+duolingo-chess-skill/
+├── SKILL.md                   # Agent Skill 入口（符合 Antigravity / Agent Skills 规范）
+├── references/
+│   └── sop.md                 # UI 状态机、Agent 兜底模板、兵升变与异常排障手册
+├── scripts/
+│   ├── chess_engine.py        # 动态棋盘标定 + 深浅色像素识盘 + 常驻 Stockfish + 后台 Ponder 预思考
+│   ├── pinky_mcp.py           # 零第三方依赖的 Pinky stdio JSON-RPC 2.0 客户端
+│   └── auto_play.py           # 独立挂机主程序（大厅导航、多局连打、冷却检测、混合落子）
+├── tests/                     # 单元测试（合成棋盘、Mock MCP 服务、UI 状态机）
+└── install-skill.sh           # 可选安装脚本（软链接或复制到 ~/.gemini/config/skills/duolingo-chess）
+```
+
+### 核心特性
+
+- **零 Token 极速独立运行**：`scripts/auto_play.py` 通过 stdio 直连本地 Pinky MCP，无大模型往返延迟，单步识别 + 算步 + 落子约 `1~2s`，彻底避免执黑 20 秒首步超时判负。
+- **常驻 Stockfish + 后台 Ponder 预思考**：单进程复用 Stockfish，在对手思考期间后台预计算应对主变，命中即 `0ms` 秒回。
+- **动态棋盘标定 & 多分辨率自适应**：自动检测 8×8 棋盘边界并按比例采样，兼容深/浅色主题与不同竖屏分辨率，也支持 `--board-y0` 手动指定。
+- **混合落子策略（零掉子）**：单格移动与开局直推两格采用快速 `phone_drag`，长距离滑行、马跳、王车易位、升变与重试自动切换为 `phone_batch` 双次点击，杜绝 iOS 长距离拖子中途掉落。
+- **完善兜底机制**：支持兵升变弹窗点选、战后胜利/段位/排行榜弹窗自动跳过、`RETRY_LAST` 未落子自动重试、匹配冷却识别与安全退场，以及 `Ctrl+C` 时强制 `phone_release`。
+
+---
+
+## 环境准备（Mac + iPhone）
+
+1. **在 Mac 上安装并连接 [Pinky](https://github.com/DIYgod/pinky)**：
+   - 安装并启动 `Pinky.app`（默认二进制路径：`/Applications/Pinky.app/Contents/MacOS/Pinky`），通过数据线或同一 Wi-Fi 连接已解锁的 iPhone。
+2. **安装 Stockfish**：
+   ```bash
+   brew install stockfish
+   ```
+3. **Python 3.10+ 与 Pillow**（无需额外安装第三方 Python 依赖）：
+   ```bash
+   python3 -c "import PIL; print(PIL.__version__)"
+   ```
+
+---
+
+## 用法一：终端直接独立运行（最快、零 Token）
+
+```bash
+# 连打 3 局随机对手（默认混合落子 + 后台预思考 + 每步 150ms）
+python3 scripts/auto_play.py --games 3 --mode random
+
+# 冲段模式：一直打到累计赢够 2 局为止
+python3 scripts/auto_play.py --wins 2 --mode random --movetime 150
+
+# 挑战奥斯卡 AI（支持 --skill-level 0..20 调棋力与 --human-delay 拟人延迟）
+python3 scripts/auto_play.py --games 1 --mode oscar --skill-level 15 --human-delay 0.5,1.5
+
+# 接管 iPhone 屏幕上已经开局的棋局（--dry-run 仅识盘算步不点击，适合首次验证）
+python3 scripts/auto_play.py --mode current --dry-run
+
+# 查看全部命令行参数
+python3 scripts/auto_play.py --help
+```
+
+> 首次以独立脚本连接 Pinky 时，Pinky 会在 Mac 上弹出一次授权卡片，点击同意后脚本将自动继续；运行中可随时按 `Ctrl+C` 或在 Pinky 窗口点击 **Stop** 安全释放 iPhone。
+
+---
+
+## 用法二：安装为全局 Agent Skill（新对话一句话唤起）
+
+如需在任意新对话中通过自然语言（例如 *“帮我用 Duolingo 赢两盘随机棋”*）自动调用本 Skill，执行一次安装脚本即可：
+
+```bash
+# 默认以软链接安装到 ~/.gemini/config/skills/duolingo-chess（随仓库更新自动生效）
+./install-skill.sh
+
+# 或安装到跨运行时目录 ~/.agents/skills/duolingo-chess
+./install-skill.sh --target ~/.agents/skills/duolingo-chess
+
+# 如需复制文件而非软链接
+./install-skill.sh --copy
+```
+
+---
+
+## 本地测试
+
+所有测试仅使用 Python 标准库 `unittest`、Pillow 与本地 Stockfish（不会操作你的 iPhone）：
+
+```bash
+python3 -m unittest discover -s tests -v
+```
+
+---
+
+## 免责声明
+
+本项目与 Agent Skill 仅作技术学习与个人自动化辅助用途。用户使用本工具或 Skill 所产生的一切行为及后果均由用户自行承担，与开发者无关。本项目仅用于协助具备相应棋力的用户快速提升 Elo 分以匹配自身实际段位，**而非用于作弊或破坏公平竞技**。请遵守 Duolingo 及相关平台的服务条款与社区规范。
+
+---
+
+## 许可证
+
+[MIT](./LICENSE)

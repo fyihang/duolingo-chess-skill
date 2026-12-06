@@ -1,0 +1,112 @@
+# Duolingo Chess Skill & Joueur Automatique Autonome
+
+[English](./README.md) | [简体中文](./README.zh-CN.md) | **Français**
+
+Une solution **2-en-1** combinant un **script autonome en ligne de commande (zéro token LLM)** et un **Agent Skill réutilisable** pour jouer automatiquement à Duolingo Chess grâce à **[Pinky](https://github.com/DIYgod/pinky) MCP**, une reconnaissance locale du plateau par pixels et un moteur **Stockfish** UCI persistant.
+
+> **Environnement et prérequis**
+> - **Conçu et testé sur Mac + iPhone** (hôte macOS exécutant Pinky et Stockfish, connecté à un véritable iPhone avec l'application Duolingo iOS).
+> - **Application préalable requise** : nécessite **[Pinky](https://github.com/DIYgod/pinky)** (`Pinky.app`) installé et appairé avec votre téléphone. Pinky fournit le serveur MCP local et assure la supervision en temps réel (vous voyez chaque coup et pouvez interrompre ou reprendre la main à tout moment).
+> - **Sans installation automatique** : `SKILL.md` et les scripts restent dans ce dépôt par défaut sans modifier `~/.gemini`. Exécutez `./install-skill.sh` lorsque vous souhaitez l'installer comme Skill global.
+
+---
+
+## Architecture
+
+```text
+duolingo-chess-skill/
+├── SKILL.md                   # Point d'entrée de l'Agent Skill (spécification Agent Skills / Antigravity)
+├── references/
+│   └── sop.md                 # Machine à états UI, mode secours Agent, promotions et dépannage
+├── scripts/
+│   ├── chess_engine.py        # Calibration dynamique du plateau, vision clair/sombre, Stockfish persistant + ponder
+│   ├── pinky_mcp.py           # Client stdio JSON-RPC 2.0 sans dépendance externe pour Pinky MCP
+│   └── auto_play.py           # Exécuteur autonome (lobby, parties enchaînées, détection de cooldown, gestes hybrides)
+├── tests/                     # Tests unitaires (plateaux synthétiques, serveur MCP simulé, machine à états UI)
+└── install-skill.sh           # Script d'installation optionnel (lien symbolique ou copie vers ~/.gemini/config/skills/duolingo-chess)
+```
+
+### Points forts
+
+- **Exécution autonome sans consommer de tokens** : `scripts/auto_play.py` communique directement avec Pinky MCP via stdio JSON-RPC sans latence LLM (~1 à 2 s par coup), supprimant le risque de dépassement du chrono de 20 s au premier coup avec les Noirs.
+- **Stockfish persistant + réflexion en arrière-plan (Ponder)** : conserve un unique processus Stockfish actif et précalcule la réponse au coup attendu pendant que l'adversaire réfléchit (réponse instantanée en 0 ms en cas de correspondance).
+- **Calibration dynamique du plateau** : détecte automatiquement la grille 8×8 sur différentes résolutions en mode portrait ainsi que les thèmes clair et sombre (avec option manuelle `--board-y0`).
+- **Stratégie de gestes hybride (zéro pièce lâchée)** : glisser-déposer rapide (`phone_drag`) pour les déplacements d'une case et les poussées initiales de pion de 2 cases ; double-tap fiable (`phone_batch`) pour les longs trajets, cavaliers, roques, promotions et reprises.
+- **Sécurité et reprise sur erreur** : gère le sélecteur de promotion, les écrans de fin de partie / classement / récompenses, la relance `RETRY_LAST` si un coup n'est pas enregistré, la détection du délai de pénalité (*cooldown*) et l'appel garanti à `phone_release` à la sortie ou sur `Ctrl+C`.
+
+---
+
+## Prérequis (Mac + iPhone)
+
+1. **Mac + iPhone avec [Pinky](https://github.com/DIYgod/pinky)** :
+   - Installez et lancez `Pinky.app` sur votre Mac (chemin par défaut : `/Applications/Pinky.app/Contents/MacOS/Pinky`) et connectez votre iPhone déverrouillé par câble USB ou Wi-Fi.
+2. **Stockfish** :
+   ```bash
+   brew install stockfish
+   ```
+3. **Python 3.10+ avec Pillow** (aucune autre dépendance Python tierce requise) :
+   ```bash
+   python3 -c "import PIL; print(PIL.__version__)"
+   ```
+
+---
+
+## Utilisation 1 : Lancement autonome en terminal (le plus rapide, zéro token)
+
+```bash
+# Enchaîner 3 parties contre des adversaires aléatoires (gestes hybrides + ponder + 150 ms/coup)
+python3 scripts/auto_play.py --games 3 --mode random
+
+# Mode montée de ligue : jouer jusqu'à obtenir 2 victoires
+python3 scripts/auto_play.py --wins 2 --mode random --movetime 150
+
+# Affronter l'IA Oscar avec niveau ajustable et délai naturel optionnel
+python3 scripts/auto_play.py --games 1 --mode oscar --skill-level 15 --human-delay 0.5,1.5
+
+# Reprendre une partie déjà en cours sur l'iPhone (--dry-run analyse sans cliquer)
+python3 scripts/auto_play.py --mode current --dry-run
+
+# Afficher toutes les options
+python3 scripts/auto_play.py --help
+```
+
+> Lors du premier lancement du client autonome, Pinky affiche une demande d'approbation sur macOS. Validez-la une fois dans Pinky et le script poursuivra automatiquement. Utilisez `Ctrl+C` ou le bouton **Stop** de Pinky à tout moment pour libérer proprement l'iPhone.
+
+---
+
+## Utilisation 2 : Installation en tant qu'Agent Skill réutilisable
+
+Pour déclencher ce flux depuis n'importe quelle nouvelle conversation Agent (ex. *« Gagne deux parties aléatoires sur Duolingo Chess »*), installez le Skill une seule fois :
+
+```bash
+# Lien symbolique vers ~/.gemini/config/skills/duolingo-chess (recommandé ; synchronisé avec git)
+./install-skill.sh
+
+# Ou installation dans le répertoire multi-environnements ~/.agents/skills/duolingo-chess
+./install-skill.sh --target ~/.agents/skills/duolingo-chess
+
+# Ou copie des fichiers au lieu d'un lien symbolique
+./install-skill.sh --copy
+```
+
+---
+
+## Exécution des tests
+
+Tous les tests s'exécutent localement avec `unittest` (bibliothèque standard Python), Pillow et Stockfish, sans toucher à votre iPhone :
+
+```bash
+python3 -m unittest discover -s tests -v
+```
+
+---
+
+## Avertissement (Disclaimer)
+
+Ce projet et cet Agent Skill sont fournis uniquement à des fins éducatives et d'automatisation personnelle. Toute utilisation de cet outil relève de la seule responsabilité de l'utilisateur et n'engage en aucun cas le développeur. Ce projet vise uniquement à aider les joueurs à ajuster rapidement leur classement Elo afin qu'il corresponde à leur véritable niveau de jeu, **et non à tricher**. Il appartient à l'utilisateur de respecter les conditions d'utilisation de Duolingo et des plateformes concernées.
+
+---
+
+## Licence
+
+[MIT](./LICENSE)

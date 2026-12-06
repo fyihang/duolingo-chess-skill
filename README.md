@@ -7,7 +7,7 @@ A **2-in-1 standalone terminal runner + reusable Agent Skill** for automating Du
 > **Environment & Prerequisite**
 > - **Built & tested on Mac + iPhone** (macOS host running Pinky + Stockfish, connected to a real iPhone running Duolingo iOS).
 > - **Prerequisite application**: Requires **[Pinky](https://github.com/DIYgod/pinky)** (`Pinky.app`) installed and paired with your phone. Pinky provides the local MCP server and real-time supervision (you can watch every move and stop or take over at any time).
-> - **Not auto-installed**: `SKILL.md` and its scripts stay inside this repository by default and do not modify `~/.gemini`. Run `./install-skill.sh` whenever you want to register it as a global Agent Skill.
+> - **Not auto-installed**: `SKILL.md` and its scripts stay inside this repository by default and do not modify `~/.agents/skills` or `~/.gemini`. Run `./install-skill.sh` whenever you want to register it as a global Agent Skill.
 
 ---
 
@@ -23,7 +23,7 @@ duolingo-chess-skill/
 │   ├── pinky_mcp.py           # Zero-dependency stdio JSON-RPC 2.0 client for Pinky MCP
 │   └── auto_play.py           # Standalone autonomous runner (lobby, multi-game, cooldown guard, hybrid moves)
 ├── tests/                     # Unit tests (synthetic boards, mock MCP server, UI state machine)
-└── install-skill.sh           # Optional installer (symlink or copy to ~/.gemini/config/skills/duolingo-chess)
+└── install-skill.sh           # Optional installer (symlink or copy to ~/.agents/skills/duolingo-chess)
 ```
 
 ### Key Highlights
@@ -79,11 +79,11 @@ python3 scripts/auto_play.py --help
 To invoke this workflow from any new Agent conversation (e.g. *"Win 2 random Duolingo Chess matches on my iPhone"*), install the skill once:
 
 ```bash
-# Symlink into ~/.gemini/config/skills/duolingo-chess (recommended; stays in sync with git)
+# Symlink into ~/.agents/skills/duolingo-chess (default, cross-runtime; stays in sync with git)
 ./install-skill.sh
 
-# Or install to the cross-runtime directory ~/.agents/skills/duolingo-chess
-./install-skill.sh --target ~/.agents/skills/duolingo-chess
+# Or install to Antigravity's ~/.gemini/config/skills/duolingo-chess directory
+./install-skill.sh --target ~/.gemini/config/skills/duolingo-chess
 
 # Or copy files instead of symlinking
 ./install-skill.sh --copy

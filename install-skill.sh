@@ -2,7 +2,7 @@
 set -euo pipefail
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-TARGET_DIR="${HOME}/.gemini/config/skills/duolingo-chess"
+TARGET_DIR="${HOME}/.agents/skills/duolingo-chess"
 MODE="symlink"
 
 usage() {
@@ -13,7 +13,7 @@ Usage:
   ./install-skill.sh [--target PATH] [--copy]
 
 Options:
-  --target PATH   Destination skill directory (default: ~/.gemini/config/skills/duolingo-chess)
+  --target PATH   Destination skill directory (default: ~/.agents/skills/duolingo-chess)
   --copy          Copy SKILL.md, scripts/, and references/ instead of creating a symlink
   -h, --help      Show this help message
 EOF

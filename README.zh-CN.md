@@ -7,7 +7,7 @@
 > **环境与前置依赖说明**
 > - **构建与验证环境**：本项目基于 **Mac + iPhone** 环境构建与实测（macOS 运行 Pinky 与 Stockfish，连接真机 iPhone 上的 Duolingo iOS 客户端）。
 > - **前置应用**：必须先安装并配置 **[Pinky](https://github.com/DIYgod/pinky)**（`Pinky.app`）。Pinky 提供本地 stdio MCP 服务与实时可视化监管，你在电脑窗口里可以随时查看每一步操作、批准授权或点击 Stop 接管手机。
-> - **暂不自动安装**：本仓库将 `SKILL.md` 与脚本保留在项目目录内，不会改动 `~/.gemini`。当你需要注册为全局 Skill 时，手动执行一次 `./install-skill.sh` 即可。
+> - **暂不自动安装**：本仓库将 `SKILL.md` 与脚本保留在项目目录内，不会改动 `~/.agents/skills` 或 `~/.gemini`。当你需要注册为全局 Skill 时，手动执行一次 `./install-skill.sh` 即可。
 
 ---
 
@@ -23,7 +23,7 @@ duolingo-chess-skill/
 │   ├── pinky_mcp.py           # 零第三方依赖的 Pinky stdio JSON-RPC 2.0 客户端
 │   └── auto_play.py           # 独立挂机主程序（大厅导航、多局连打、冷却检测、混合落子）
 ├── tests/                     # 单元测试（合成棋盘、Mock MCP 服务、UI 状态机）
-└── install-skill.sh           # 可选安装脚本（软链接或复制到 ~/.gemini/config/skills/duolingo-chess）
+└── install-skill.sh           # 可选安装脚本（软链接或复制到 ~/.agents/skills/duolingo-chess）
 ```
 
 ### 核心特性
@@ -79,11 +79,11 @@ python3 scripts/auto_play.py --help
 如需在任意新对话中通过自然语言（例如 *“帮我用 Duolingo 赢两盘随机棋”*）自动调用本 Skill，执行一次安装脚本即可：
 
 ```bash
-# 默认以软链接安装到 ~/.gemini/config/skills/duolingo-chess（随仓库更新自动生效）
+# 默认以软链接安装到跨运行时目录 ~/.agents/skills/duolingo-chess（随仓库更新自动生效）
 ./install-skill.sh
 
-# 或安装到跨运行时目录 ~/.agents/skills/duolingo-chess
-./install-skill.sh --target ~/.agents/skills/duolingo-chess
+# 或安装到 ~/.gemini/config/skills/duolingo-chess
+./install-skill.sh --target ~/.gemini/config/skills/duolingo-chess
 
 # 如需复制文件而非软链接
 ./install-skill.sh --copy

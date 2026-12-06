@@ -7,7 +7,7 @@ Une solution **2-en-1** combinant un **script autonome en ligne de commande (zé
 > **Environnement et prérequis**
 > - **Conçu et testé sur Mac + iPhone** (hôte macOS exécutant Pinky et Stockfish, connecté à un véritable iPhone avec l'application Duolingo iOS).
 > - **Application préalable requise** : nécessite **[Pinky](https://github.com/DIYgod/pinky)** (`Pinky.app`) installé et appairé avec votre téléphone. Pinky fournit le serveur MCP local et assure la supervision en temps réel (vous voyez chaque coup et pouvez interrompre ou reprendre la main à tout moment).
-> - **Sans installation automatique** : `SKILL.md` et les scripts restent dans ce dépôt par défaut sans modifier `~/.gemini`. Exécutez `./install-skill.sh` lorsque vous souhaitez l'installer comme Skill global.
+> - **Sans installation automatique** : `SKILL.md` et les scripts restent dans ce dépôt par défaut sans modifier `~/.agents/skills` ni `~/.gemini`. Exécutez `./install-skill.sh` lorsque vous souhaitez l'installer comme Skill global.
 
 ---
 
@@ -23,7 +23,7 @@ duolingo-chess-skill/
 │   ├── pinky_mcp.py           # Client stdio JSON-RPC 2.0 sans dépendance externe pour Pinky MCP
 │   └── auto_play.py           # Exécuteur autonome (lobby, parties enchaînées, détection de cooldown, gestes hybrides)
 ├── tests/                     # Tests unitaires (plateaux synthétiques, serveur MCP simulé, machine à états UI)
-└── install-skill.sh           # Script d'installation optionnel (lien symbolique ou copie vers ~/.gemini/config/skills/duolingo-chess)
+└── install-skill.sh           # Script d'installation optionnel (lien symbolique ou copie vers ~/.agents/skills/duolingo-chess)
 ```
 
 ### Points forts
@@ -79,11 +79,11 @@ python3 scripts/auto_play.py --help
 Pour déclencher ce flux depuis n'importe quelle nouvelle conversation Agent (ex. *« Gagne deux parties aléatoires sur Duolingo Chess »*), installez le Skill une seule fois :
 
 ```bash
-# Lien symbolique vers ~/.gemini/config/skills/duolingo-chess (recommandé ; synchronisé avec git)
+# Lien symbolique vers ~/.agents/skills/duolingo-chess (par défaut, multi-environnements ; synchronisé avec git)
 ./install-skill.sh
 
-# Ou installation dans le répertoire multi-environnements ~/.agents/skills/duolingo-chess
-./install-skill.sh --target ~/.agents/skills/duolingo-chess
+# Ou installation dans ~/.gemini/config/skills/duolingo-chess
+./install-skill.sh --target ~/.gemini/config/skills/duolingo-chess
 
 # Ou copie des fichiers au lieu d'un lien symbolique
 ./install-skill.sh --copy

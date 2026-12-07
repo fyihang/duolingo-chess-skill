@@ -2,7 +2,7 @@
 
 [English](./README.md) | [简体中文](./README.zh-CN.md) | **Français**
 
-Une solution **2-en-1** combinant un **script autonome en ligne de commande (zéro token LLM)** et un **Agent Skill réutilisable** pour jouer automatiquement à Duolingo Chess grâce à **[Pinky](https://github.com/DIYgod/pinky) MCP**, une reconnaissance locale du plateau par pixels et un moteur **Stockfish** UCI persistant.
+Une solution **2-en-1** combinant un **script autonome en ligne de commande (zéro token LLM)** et un **Agent Skill réutilisable** pour automatiser les parties et énigmes du jour sur Duolingo Chess grâce à **[Pinky](https://github.com/DIYgod/pinky) MCP**, une reconnaissance locale par pixels et silhouettes de pièces, et un moteur **Stockfish** UCI persistant.
 
 > **Environnement et prérequis**
 > - **Conçu et testé sur Mac + iPhone** (hôte macOS exécutant Pinky et Stockfish, connecté à un véritable iPhone avec l'application Duolingo iOS).
@@ -17,12 +17,12 @@ Une solution **2-en-1** combinant un **script autonome en ligne de commande (zé
 duolingo-chess-skill/
 ├── SKILL.md                   # Point d'entrée de l'Agent Skill (spécification Agent Skills / Antigravity)
 ├── references/
-│   └── sop.md                 # Machine à états UI, mode secours Agent, promotions et dépannage
+│   └── sop.md                 # Machine à états UI, mode secours Agent, énigmes du jour, promotions et dépannage
 ├── scripts/
-│   ├── chess_engine.py        # Calibration dynamique du plateau, vision clair/sombre, Stockfish persistant + ponder
-│   ├── pinky_mcp.py           # Client stdio JSON-RPC 2.0 sans dépendance externe pour Pinky MCP
-│   └── auto_play.py           # Exécuteur autonome (lobby, parties enchaînées, détection de cooldown, gestes hybrides)
-├── tests/                     # Tests unitaires (plateaux synthétiques, serveur MCP simulé, machine à états UI)
+│   ├── chess_engine.py        # Calibration dynamique, vision clair/sombre, reconnaissance FEN 16×16, auto-réparation, Stockfish + ponder
+│   ├── pinky_mcp.py           # Client stdio JSON-RPC 2.0 sans dépendance externe (éléments, OCR, toasts, captures)
+│   └── auto_play.py           # Exécuteur autonome (parties classées/Oscar, énigmes du jour, reprise en cours, cooldown)
+├── tests/                     # Tests unitaires (plateaux synthétiques, reconnaissance FEN, serveur MCP simulé, machine à états UI)
 └── install-skill.sh           # Script d'installation optionnel (lien symbolique ou copie vers ~/.agents/skills/duolingo-chess)
 ```
 
@@ -30,9 +30,11 @@ duolingo-chess-skill/
 
 - **Exécution autonome sans consommer de tokens** : `scripts/auto_play.py` communique directement avec Pinky MCP via stdio JSON-RPC sans latence LLM (~1 à 2 s par coup), supprimant le risque de dépassement du chrono de 20 s au premier coup avec les Noirs.
 - **Stockfish persistant + réflexion en arrière-plan (Ponder)** : conserve un unique processus Stockfish actif et précalcule la réponse au coup attendu pendant que l'adversaire réfléchit (réponse instantanée en 0 ms en cas de correspondance).
-- **Calibration dynamique du plateau** : détecte automatiquement la grille 8×8 sur différentes résolutions en mode portrait ainsi que les thèmes clair et sombre (avec option manuelle `--board-y0`).
-- **Stratégie de gestes hybride (zéro pièce lâchée)** : glisser-déposer rapide (`phone_drag`) pour les déplacements d'une case et les poussées initiales de pion de 2 cases ; double-tap fiable (`phone_batch`) pour les longs trajets, cavaliers, roques, promotions et reprises.
-- **Sécurité et reprise sur erreur** : gère le sélecteur de promotion, les écrans de fin de partie / classement / récompenses, la relance `RETRY_LAST` si un coup n'est pas enregistré, la détection du délai de pénalité (*cooldown*) et l'appel garanti à `phone_release` à la sortie ou sur `Ctrl+C`.
+- **Calibration dynamique du plateau** : détecte automatiquement la grille 8×8 sur différentes résolutions en mode portrait, en thèmes clair et sombre, aussi bien en partie classique (`y0≈832`) que sur le plateau clair à faible contraste des énigmes du jour (`y0≈930`), avec option manuelle `--board-y0`.
+- **Résolution d'énigmes du jour (`--mode puzzle`, toute position et tout nombre de coups)** : identifie localement n'importe quelle position FEN grâce aux silhouettes 16×16 par BFS extérieur (`P, N, B, R, Q, K`), apprend automatiquement les gabarits exacts de l'appareil depuis `startpos` (ou via `learn_templates`, avec option `--fen`/`--color`), valide l'orientation légale Blancs/Noirs, résout les mats en N coups comme les gains tactiques avec Stockfish, et boucle dynamiquement via `GameTracker.step()` jusqu'à la fin de l'énigme sans jamais figer le nombre de coups.
+- **Auto-réparation en cas de désynchronisation et reprise en cours de partie** : en cas d'image transitoire ou d'état `AMBIGUOUS`, `GameTracker.recover_from_board()` rembobine automatiquement 1 à 4 demi-coups ou resynchronise le FEN complet par vision afin de poursuivre sans interrompre la partie. Permet aussi de reprendre une partie en cours avec `--mode current` (et `--init-moves` en option).
+- **Stratégie de gestes hybride (zéro pièce lâchée)** : glisser-déposer rapide (`phone_drag`) pour les déplacements d'une case (8 cases adjacentes), les sauts de cavalier (`1×2` / `2×1`, sans case intermédiaire légale) et les poussées initiales de pion de 2 cases ; double-tap fiable (`phone_batch`) pour les longs trajets (D/T/F), roques, promotions et reprises.
+- **Promotion horizontale et robustesse UI** : gère la fenêtre horizontale de promotion `"兵升变"` / `"Promote"` (`Q, R, B, N` de gauche à droite via bouton d'accessibilité, ancrage OCR ou géométrie calculée), ferme proprement les écrans de fin de partie / classement / énigme (en évitant le partage et la revue), analyse les `toast:` et boutons OCR de secours, relance le démarrage de partie par coordonnées si besoin, détecte le délai de pénalité (*cooldown*) et garantit `phone_release` à la sortie ou sur `Ctrl+C`.
 
 ---
 
@@ -63,11 +65,30 @@ python3 scripts/auto_play.py --wins 2 --mode random --movetime 150
 # Affronter l'IA Oscar avec niveau ajustable et délai naturel optionnel
 python3 scripts/auto_play.py --games 1 --mode oscar --skill-level 15 --human-delay 0.5,1.5
 
-# Reprendre une partie déjà en cours sur l'iPhone (--dry-run analyse sans cliquer)
+# Ouvrir et résoudre automatiquement l'énigme du jour (tout nombre de coups)
+python3 scripts/auto_play.py --mode puzzle
+
+# Rejouer une énigme déjà résolue, ou fournir un FEN / camp vérifié manuellement
+python3 scripts/auto_play.py --mode puzzle --replay-puzzle
+python3 scripts/auto_play.py --mode puzzle --fen "<FEN>" --color w
+
+# Reprendre une partie déjà en cours sur l'iPhone (--dry-run analyse sans cliquer, --init-moves amorce l'historique)
 python3 scripts/auto_play.py --mode current --dry-run
+python3 scripts/auto_play.py --mode current --init-moves "e2e4 e7e5 g1f3"
 
 # Afficher toutes les options
 python3 scripts/auto_play.py --help
+```
+
+### Outils CLI de vision et moteur (`scripts/chess_engine.py`)
+
+Utiles pour calibrer un écran, intervenir en mode secours Agent ou mettre en cache les gabarits exacts de pièces :
+
+```bash
+python3 scripts/chess_engine.py calibrate /path/to/board.jpg --screen-w 1170 --screen-h 2532
+python3 scripts/chess_engine.py learn_templates /path/to/startpos.jpg
+python3 scripts/chess_engine.py recognize /path/to/puzzle.jpg
+python3 scripts/chess_engine.py sync_puzzle /path/to/puzzle.jpg 500
 ```
 
 > Lors du premier lancement du client autonome, Pinky affiche une demande d'approbation sur macOS. Validez-la une fois dans Pinky et le script poursuivra automatiquement. Utilisez `Ctrl+C` ou le bouton **Stop** de Pinky à tout moment pour libérer proprement l'iPhone.
@@ -76,7 +97,7 @@ python3 scripts/auto_play.py --help
 
 ## Utilisation 2 : Installation en tant qu'Agent Skill réutilisable
 
-Pour déclencher ce flux depuis n'importe quelle nouvelle conversation Agent (ex. *« Gagne deux parties aléatoires sur Duolingo Chess »*), installez le Skill une seule fois :
+Pour déclencher ce flux depuis n'importe quelle nouvelle conversation Agent (ex. *« Gagne deux parties aléatoires sur Duolingo Chess »* ou *« Résous l'énigme d'échecs du jour sur Duolingo »*), installez le Skill une seule fois :
 
 ```bash
 # Lien symbolique vers ~/.agents/skills/duolingo-chess (par défaut, multi-environnements ; synchronisé avec git)
@@ -93,7 +114,7 @@ Pour déclencher ce flux depuis n'importe quelle nouvelle conversation Agent (ex
 
 ## Exécution des tests
 
-Tous les tests s'exécutent localement avec `unittest` (bibliothèque standard Python), Pillow et Stockfish, sans toucher à votre iPhone :
+Les 20 tests unitaires s'exécutent localement avec `unittest` (bibliothèque standard Python), Pillow et Stockfish, sans toucher à votre iPhone :
 
 ```bash
 python3 -m unittest discover -s tests -v

@@ -1,11 +1,12 @@
 #!/usr/bin/env python3
-"""Standalone autonomous Duolingo Chess player via Pinky MCP + Stockfish.
+"""Standalone autonomous Duolingo Chess player & Daily Puzzle solver via Pinky MCP + Stockfish.
 
 Runs directly from the terminal with zero LLM tokens:
   python3 scripts/auto_play.py --games 3 --mode random
   python3 scripts/auto_play.py --wins 2 --mode random --movetime 150
   python3 scripts/auto_play.py --mode oscar --games 1
   python3 scripts/auto_play.py --mode current --dry-run
+  python3 scripts/auto_play.py --mode puzzle
 """
 
 from __future__ import annotations
@@ -76,9 +77,42 @@ MODE_LABELS = {
 START_MATCH_LABELS = ("开始对局", "Start match", "Play match")
 CANCEL_LABELS = ("取消", "Cancel")
 
-# Safe post-game progression buttons (explicitly excluding Share / Review / Rematch)
+# Daily Puzzle UI signals (ZH + EN)
+PUZZLE_HOME_SIGNALS = ("多儿每日谜题", "每日谜题", "Daily Puzzle")
+PUZZLE_START_LABELS = ("破解谜题", "Solve puzzle", "Start puzzle", "Play puzzle")
+PUZZLE_REPLAY_LABELS = ("重来", "Replay", "Play again")
+PUZZLE_ACTIVE_SIGNALS = (
+    "步内破解",
+    "谜题时间",
+    "破解谜题",
+    "最佳着法",
+    "Mate in",
+    "Solve in",
+    "Puzzle",
+    "Best move",
+    "Find the best",
+)
+PUZZLE_SOLVED_SIGNALS = (
+    "完美破解",
+    "完美解决",
+    "轻松碾压",
+    "破解成功",
+    "分享战绩",
+    "太棒了！下次见",
+    "Puzzle solved",
+    "Solved!",
+    "Perfect solve",
+)
+PUZZLE_RETRY_SIGNALS = ("再试一次", "答错了", "不对", "Try again", "Not quite", "Incorrect")
+PUZZLE_WHITE_HINTS = ("白方行棋", "白先", "White to move", "White's turn")
+PUZZLE_BLACK_HINTS = ("黑方行棋", "黑先", "Black to move", "Black's turn")
+
+# Safe post-game / post-puzzle progression buttons (explicitly excluding Share / Review / Rematch)
 POST_GAME_BUTTON_PRIORITIES = (
+    "轻松碾压",
+    "下一题",
     "继续",
+    "打开宝箱",
     "我可以",
     "真棒",
     "领取",
@@ -89,6 +123,7 @@ POST_GAME_BUTTON_PRIORITIES = (
     "不用了",
     "关闭",
     "Continue",
+    "Open chest",
     "Claim",
     "Got it",
     "Awesome",
@@ -97,7 +132,20 @@ POST_GAME_BUTTON_PRIORITIES = (
     "No thanks",
     "Close",
 )
-POST_GAME_AVOID = ("复盘", "晒一晒", "去分享", "分享", "再来一次", "Review", "Share", "Rematch")
+POST_GAME_AVOID = (
+    "复盘",
+    "晒一晒",
+    "晒一下",
+    "分享战绩",
+    "去分享",
+    "分享",
+    "再来一次",
+    "重来",
+    "Review",
+    "Share",
+    "Rematch",
+    "Replay",
+)
 
 PROMO_LABEL_MAP = {
     "q": ("后", "皇后", "Queen"),
@@ -105,6 +153,8 @@ PROMO_LABEL_MAP = {
     "b": ("象", "主教", "Bishop"),
     "n": ("马", "骑士", "Knight"),
 }
+PROMO_HEADER_SIGNALS = ("兵升变", "升变", "Promote", "Promotion")
+PROMO_HORIZONTAL_OFFSETS = {"q": -1.41, "r": -0.47, "b": 0.47, "n": 1.41}
 
 COOLDOWN_TIME_RE = re.compile(r"(\d{1,2}):(\d{2})")
 
@@ -115,22 +165,46 @@ def detect_ui_state(screen: ParsedScreen) -> str:
         return "COOLDOWN"
 
     has_exit = screen.find_element(EXIT_MATCH_LABELS, role="button") is not None
+    has_start_match = screen.find_element(START_MATCH_LABELS, role="button") is not None
+    if not has_exit and screen.contains_any(LOBBY_SIGNALS) and has_start_match:
+        return "LOBBY"
+
+    if not has_exit and screen.contains_any(PUZZLE_HOME_SIGNALS):
+        return "PUZZLE_HOME"
+
+    has_puzzle_solved = screen.contains_any(PUZZLE_SOLVED_SIGNALS)
+    if has_puzzle_solved:
+        return "PUZZLE_SOLVED"
+
+    if has_exit and screen.contains_any(PUZZLE_RETRY_SIGNALS):
+        return "PUZZLE_RETRY"
+
     has_game_over = screen.contains_any(GAME_OVER_SIGNALS)
     has_continue = screen.find_element(("继续", "Continue"), role="button") is not None
+    has_puzzle_active = screen.contains_any(PUZZLE_ACTIVE_SIGNALS)
 
+    if has_exit and has_puzzle_active and not has_game_over and not has_continue:
+        return "PUZZLE_ACTIVE"
     if has_exit and not has_game_over and not has_continue:
         return "MATCH_ACTIVE"
     if has_game_over or (has_exit and has_continue):
         return "GAME_OVER_OVERLAY"
     if screen.contains_any(MATCHMAKING_SIGNALS):
         return "MATCHMAKING"
-    if screen.contains_any(LOBBY_SIGNALS) and screen.find_element(START_MATCH_LABELS, role="button"):
-        return "LOBBY"
     if select_post_game_button(screen) is not None:
         return "POST_GAME_DIALOG"
     if screen.find_element(CHESS_TAB_LABELS, role="button") is not None:
         return "DUOLINGO_OTHER_TAB"
     return "UNKNOWN"
+
+
+def infer_puzzle_color_hint(screen: ParsedScreen) -> Optional[str]:
+    """Read optional White/Black side-to-move hint from puzzle UI text."""
+    if screen.contains_any(PUZZLE_WHITE_HINTS):
+        return "w"
+    if screen.contains_any(PUZZLE_BLACK_HINTS):
+        return "b"
+    return None
 
 
 def extract_cooldown_seconds(screen: ParsedScreen) -> Optional[int]:
@@ -149,7 +223,12 @@ def extract_cooldown_seconds(screen: ParsedScreen) -> Optional[int]:
 
 
 def select_post_game_button(screen: ParsedScreen) -> Optional[UIElement]:
-    """Pick the safest progression button on victory/XP/leaderboard popups."""
+    """Pick the safest progression button on victory/XP/rank-up/leaderboard popups.
+
+    Checks accessibility `button` elements first; if none match (e.g. Duolingo's
+    custom-rendered rank-up modal where "继续" only appears in OCR), falls back
+    to matching OCR items (returned with `ref=-1` to signal coordinate tapping).
+    """
     for pat in POST_GAME_BUTTON_PRIORITIES:
         pl = pat.lower()
         for el in screen.elements:
@@ -162,17 +241,44 @@ def select_post_game_button(screen: ParsedScreen) -> Optional[UIElement]:
                 continue
             if pl in label.lower():
                 return el
+    for pat in POST_GAME_BUTTON_PRIORITIES:
+        pl = pat.lower()
+        for item in screen.ocr:
+            label = item.clean_text
+            if not label:
+                continue
+            if any(bad.lower() in label.lower() for bad in POST_GAME_AVOID):
+                continue
+            if pl in label.lower():
+                return UIElement(ref=-1, role="ocr", label=item.text, x=item.x, y=item.y)
     return None
 
 
 def infer_game_outcome(screen: ParsedScreen, last_score: str) -> str:
     text = strip_bidi(screen.raw_text)
-    if any(k in text for k in ("你超时了", "Timeout", "You lost", "输")):
+    if any(
+        k in text
+        for k in (
+            "你的对手认输",
+            "对手认输",
+            "对手超时",
+            "Opponent resigned",
+            "Opponent timed out",
+            "太太太丝滑",
+            "你赢了",
+            "胜利",
+            "You won",
+        )
+    ):
+        return "win"
+    if any(k in text for k in ("你超时了", "你认输", "你输了", "Timeout", "You lost", "You resigned")):
         return "loss"
     if any(k in text for k in ("平局", "Draw", "Stalemate")):
         return "draw"
-    if any(k in text for k in ("太太太丝滑", "胜利", "将杀", "赢", "You won", "Checkmate")):
+    if any(k in text for k in ("将杀", "赢", "Checkmate")):
         return "win"
+    if "输" in text:
+        return "loss"
     if last_score.startswith("mate ") and not last_score.startswith("mate -"):
         return "win"
     if last_score.startswith("cp "):
@@ -214,6 +320,10 @@ class DuolingoAutoPlayer:
         dry_run: bool = False,
         save_dir: Optional[Path] = None,
         verbose: bool = False,
+        puzzle_fen: Optional[str] = None,
+        puzzle_color: Optional[str] = None,
+        replay_puzzle: bool = False,
+        init_moves: Optional[List[str]] = None,
     ) -> None:
         self.pinky = pinky
         self.engine = engine
@@ -227,6 +337,10 @@ class DuolingoAutoPlayer:
         self.dry_run = dry_run
         self.save_dir = save_dir
         self.verbose = verbose
+        self.puzzle_fen = puzzle_fen
+        self.puzzle_color = puzzle_color
+        self.replay_puzzle = replay_puzzle
+        self.init_moves = list(init_moves or [])
 
         self.screen_w: Optional[int] = None
         self.screen_h: Optional[int] = None
@@ -258,6 +372,42 @@ class DuolingoAutoPlayer:
             delay = random.uniform(max(0.0, lo), hi)
             if delay > 0.02:
                 time.sleep(delay)
+
+    def _tap_promotion_choice(
+        self,
+        promo_piece: str,
+        screen: ParsedScreen,
+        fallback_xy: Optional[Tuple[int, int]] = None,
+    ) -> Optional[ToolResult]:
+        """Tap the requested piece in Duolingo's horizontal promotion popover."""
+        piece = promo_piece.lower()
+        btn = screen.find_element(PROMO_LABEL_MAP.get(piece, ("后", "Queen")), role="button")
+        if btn is not None:
+            self.log(f"Promotion picker button found: '{btn.clean_label}' @{btn.x},{btn.y}")
+            return self.pinky.tap(ref=btn.ref, settle_ms=250, intent=f"Promote to {piece.upper()}")
+
+        # Anchor on the OCR title ("兵升变" / "Promote") when visible for exact horizontal centering
+        sq_screen = (self.screen_w or screen.screen_w or 1170) / 8.0
+        for item in screen.ocr:
+            txt = item.clean_text.lower()
+            if any(sig.lower() in txt for sig in PROMO_HEADER_SIGNALS):
+                x_off = PROMO_HORIZONTAL_OFFSETS.get(piece, -1.41)
+                tx = int(round(item.x + x_off * sq_screen))
+                ty = int(round(item.y + 0.89 * sq_screen))
+                self.log(
+                    f"Promotion popover OCR '{item.clean_text}' @{item.x},{item.y} -> tapping {piece.upper()} at ({tx}, {ty})"
+                )
+                return self.pinky.tap(x=tx, y=ty, settle_ms=250, intent=f"Promote to {piece.upper()}")
+
+        if fallback_xy is not None:
+            self.log(f"Tapping promotion coordinate for {piece.upper()} at {fallback_xy}")
+            return self.pinky.tap(
+                x=fallback_xy[0],
+                y=fallback_xy[1],
+                settle_ms=250,
+                intent=f"Promote to {piece.upper()}",
+            )
+        return None
 
     def execute_move(self, res: StepResult, ply_label: str) -> ToolResult:
         """Execute a computed move on the phone using drag or double-tap (+ promotion)."""
@@ -295,22 +445,19 @@ class DuolingoAutoPlayer:
             promo_piece = bm[4].lower()
             obs = self.pinky.observe(ocr=True, wait_ms=350)
             screen = obs.parsed_screen()
-            btn = screen.find_element(PROMO_LABEL_MAP.get(promo_piece, ("后", "Queen")), role="button")
-            if btn is not None:
-                self.log(f"Promotion picker button found: '{btn.clean_label}' @{btn.x},{btn.y}")
-                tr = self.pinky.tap(ref=btn.ref, settle_ms=200, intent=f"Promote to {promo_piece.upper()}")
-            elif res.promo_xy is not None:
-                self.log(f"Tapping promotion coordinate for {promo_piece.upper()} at {res.promo_xy}")
-                tr = self.pinky.tap(
-                    x=res.promo_xy[0],
-                    y=res.promo_xy[1],
-                    settle_ms=200,
-                    intent=f"Promote to {promo_piece.upper()}",
-                )
+            self._update_screen_size(screen)
+            promo_tr = self._tap_promotion_choice(promo_piece, screen, fallback_xy=res.promo_xy)
+            if promo_tr is not None:
+                tr = promo_tr
 
         return tr
 
-    def ensure_in_chess_lobby(self, max_steps: int = 12) -> ParsedScreen:
+    def _tap_ui_target(self, target: UIElement, intent: str, settle_ms: Optional[int] = None) -> ToolResult:
+        if target.ref >= 0:
+            return self.pinky.tap(ref=target.ref, settle_ms=settle_ms, intent=intent)
+        return self.pinky.tap(x=target.x, y=target.y, settle_ms=settle_ms, intent=intent)
+
+    def ensure_in_chess_lobby(self, max_steps: int = 18) -> ParsedScreen:
         """Launch Duolingo, dismiss popups, and navigate to the Chess match lobby."""
         tr = self.pinky.observe()
         screen = tr.parsed_screen()
@@ -347,13 +494,17 @@ class DuolingoAutoPlayer:
                 btn = select_post_game_button(screen)
                 if btn:
                     self.log(f"Dismissing post-game screen via '{btn.clean_label}'...")
-                    tr = self.pinky.tap(ref=btn.ref, intent=f"Tap {btn.clean_label}")
+                    tr = self._tap_ui_target(btn, intent=f"Tap {btn.clean_label}")
                     screen = tr.parsed_screen()
                     self._update_screen_size(screen)
                     continue
             # Otherwise wait briefly and re-observe
             tr = self.pinky.observe(wait_ms=1500)
-            screen = tr.parsed_screen()
+            next_screen = tr.parsed_screen()
+            if next_screen.elements:
+                screen = next_screen
+            elif "no change" not in next_screen.raw_text.lower():
+                screen = next_screen
             self._update_screen_size(screen)
 
         return screen
@@ -365,20 +516,69 @@ class DuolingoAutoPlayer:
         if mode_btn and not mode_btn.selected:
             self.log(f"Selecting mode '{mode_btn.clean_label}'...")
             tr = self.pinky.tap(ref=mode_btn.ref, intent=f"Select {self.mode} mode")
-            lobby_screen = tr.parsed_screen()
-            self._update_screen_size(lobby_screen)
+            after_tap = tr.parsed_screen()
+            self._update_screen_size(after_tap)
+            if after_tap.find_element(START_MATCH_LABELS, role="button"):
+                lobby_screen = after_tap
+            else:
+                # Pinky tap may return only changed lines; refresh full screen if start button omitted.
+                obs = self.pinky.observe()
+                lobby_screen = obs.parsed_screen()
+                self._update_screen_size(lobby_screen)
 
         start_btn = lobby_screen.find_element(START_MATCH_LABELS, role="button")
+        if not start_btn:
+            obs = self.pinky.observe()
+            lobby_screen = obs.parsed_screen()
+            self._update_screen_size(lobby_screen)
+            start_btn = lobby_screen.find_element(START_MATCH_LABELS, role="button")
         if not start_btn:
             raise RuntimeError("Could not find '开始对局' / 'Start match' button in lobby")
 
         self.log(f"Starting {self.mode} match via '{start_btn.clean_label}'...")
-        tr = self.pinky.tap(ref=start_btn.ref, settle_ms=600, intent="Start chess match")
-        screen = tr.parsed_screen()
-        self._update_screen_size(screen)
+        screen = lobby_screen
+        for attempt in range(1, 4):
+            if attempt == 1 or not start_btn.has_coords:
+                tr = self.pinky.tap(ref=start_btn.ref, settle_ms=600, intent="Start chess match")
+            else:
+                self.log(
+                    f"Start match tap attempt {attempt} (retrying via coords @{start_btn.x},{start_btn.y})..."
+                )
+                tr = self.pinky.tap(
+                    x=start_btn.x,
+                    y=start_btn.y,
+                    settle_ms=600,
+                    intent="Start chess match (coordinate retry)",
+                )
 
-        if detect_ui_state(screen) == "COOLDOWN":
-            return "COOLDOWN", screen
+            if self.verbose:
+                first_line = tr.text.splitlines()[0] if tr.text else "<empty>"
+                self.log(f"Start tap #{attempt} result: {first_line}")
+
+            after = tr.parsed_screen()
+            if after.elements:
+                screen = after
+            elif "no change" not in tr.text.lower() and not tr.is_error:
+                # Action may have transitioned to matchmaking or board without returning full tree
+                screen = self.pinky.observe().parsed_screen()
+            else:
+                # Tap failed/no-op; refresh lobby screen and retry
+                screen = self.pinky.observe().parsed_screen()
+
+            self._update_screen_size(screen)
+            st = detect_ui_state(screen)
+            if st == "COOLDOWN":
+                return "COOLDOWN", screen
+            if st == "MATCH_ACTIVE":
+                return "MATCH_ACTIVE", screen
+            if st != "LOBBY":
+                break
+            refreshed_btn = screen.find_element(START_MATCH_LABELS, role="button")
+            if refreshed_btn:
+                start_btn = refreshed_btn
+
+        if detect_ui_state(screen) == "LOBBY":
+            return "LOBBY", screen
 
         # Wait up to 35s for match board ("退出") or cooldown notice
         tr = self.pinky.wait_for(
@@ -386,6 +586,8 @@ class DuolingoAutoPlayer:
             timeout_ms=35000,
         )
         screen = tr.parsed_screen()
+        if not screen.elements:
+            screen = self.pinky.observe().parsed_screen()
         self._update_screen_size(screen)
         state = detect_ui_state(screen)
         if state == "COOLDOWN":
@@ -426,19 +628,32 @@ class DuolingoAutoPlayer:
                     )
 
         # Match is now active! Immediately capture initial board, calibrate, and handle move 1.
-        tracker = GameTracker(self.engine, move_mode=self.move_mode)
+        tracker = GameTracker(
+            self.engine,
+            color=self.puzzle_color or "w",
+            moves=list(self.init_moves) if already_in_match and self.init_moves else None,
+            move_mode=self.move_mode,
+        )
         last_score = ""
         ambiguous_streak = 0
-        synced = False
+        synced = bool(already_in_match and self.init_moves)
         match_enter_ts = time.monotonic()
+        if synced:
+            self.log(
+                f"Game #{game_index} resuming mid-game as {tracker.color.upper()} with {len(tracker.moves)} pre-loaded plies"
+            )
 
         # Sync opening quickly (0..1.5s) so neither White nor Black ever approaches 20s timeout
+        unknown_streak = 0
         while not synced and not self.stop_requested:
             tr = self.pinky.observe(screenshot=True, wait_ms=600)
             screen = tr.parsed_screen()
             self._update_screen_size(screen)
             ui_state = detect_ui_state(screen)
             if ui_state != "MATCH_ACTIVE":
+                if ui_state == "UNKNOWN" and unknown_streak < 3:
+                    unknown_streak += 1
+                    continue
                 outcome = infer_game_outcome(screen, last_score)
                 return GameRecord(
                     index=game_index,
@@ -449,9 +664,24 @@ class DuolingoAutoPlayer:
                     duration_sec=time.monotonic() - t0,
                     note=f"ended_during_opening:{ui_state}",
                 )
+            unknown_streak = 0
+
+            # If Duolingo's pawn-promotion popover is still open on screen, resolve it directly
+            if screen.contains_any(PROMO_HEADER_SIGNALS):
+                last_mv = tracker.moves[-1] if tracker.moves else ""
+                promo_piece = last_mv[4] if len(last_mv) == 5 else "q"
+                fallback_xy = (
+                    tracker.geometry.promotion_choice_screen_xy(last_mv[2:4], promo_piece, tracker.color)
+                    if tracker.geometry and len(last_mv) >= 4
+                    else None
+                )
+                self._tap_promotion_choice(promo_piece, screen, fallback_xy=fallback_xy)
+                continue
 
             im = tr.first_image()
             if im is None:
+                if self.verbose:
+                    self.log(f"#{game_index}: observe returned no screenshot ({tr.text.splitlines()[0] if tr.text else 'empty'})")
                 continue
 
             res = tracker.sync_opening(
@@ -483,29 +713,37 @@ class DuolingoAutoPlayer:
             else:
                 ambiguous_streak += 1
                 self._maybe_save_debug(f"g{game_index}_open_amb_{ambiguous_streak}", tr)
-                # Emergency Black move-1 timeout protection: if > 9s elapsed as Black, fire 1...e6!
+                self.log(f"#{game_index} Opening AMBIGUOUS ({ambiguous_streak}): {res.details}")
+                # Emergency Black move-1 timeout protection: if > 9s elapsed as Black, fire 1...e6 if syncable!
                 if tracker.color == "b" and (time.monotonic() - match_enter_ts) > 9.0 and tracker.geometry:
-                    self.log("Opening ambiguous > 9s as Black — firing emergency 1...e6!")
                     b_res = tracker.sync_black_move1(im, "e7e6")
                     if b_res.from_xy and b_res.to_xy:
+                        self.log("Opening ambiguous > 9s as Black — firing emergency 1...e6!")
                         self.execute_move(b_res, "emergency 1...e6")
                         synced = True
                         continue
-                if ambiguous_streak >= 4:
-                    self.log(f"Opening sync failed repeatedly: {res.details}")
-                    return GameRecord(
-                        index=game_index,
-                        color=tracker.color,
-                        outcome="ambiguous",
-                        plies=len(tracker.moves),
-                        moves=list(tracker.moves),
-                        duration_sec=time.monotonic() - t0,
-                        note=res.details,
-                    )
+                # Self-heal opening via full FEN recognition if sync_opening stays ambiguous
+                if ambiguous_streak >= 2:
+                    rec_res = tracker.recover_from_board(im, movetime_ms=self.movetime_ms)
+                    if rec_res.status == "OK":
+                        synced = True
+                        last_score = rec_res.score
+                        self.log(
+                            f"#{game_index} Opening self-healed ({rec_res.details}) -> play "
+                            f"{rec_res.best_move} ({rec_res.gesture}, {rec_res.score})"
+                        )
+                        self.execute_move(rec_res, "recovered move")
+                        continue
+                    if rec_res.status == "WAIT":
+                        synced = True
+                        self.log(f"#{game_index} Opening self-healed ({rec_res.details}); waiting for opponent...")
+                        continue
+                time.sleep(0.6)
 
         # Main move loop
         ambiguous_streak = 0
         wait_streak = 0
+        unknown_streak = 0
         while not self.stop_requested:
             poll_wait = 1100 if wait_streak < 3 else 1800
             tr = self.pinky.observe(screenshot=True, wait_ms=poll_wait)
@@ -514,8 +752,22 @@ class DuolingoAutoPlayer:
             ui_state = detect_ui_state(screen)
 
             if ui_state != "MATCH_ACTIVE":
+                if ui_state == "UNKNOWN" and unknown_streak < 3:
+                    unknown_streak += 1
+                    continue
+                if (
+                    ui_state == "GAME_OVER_OVERLAY"
+                    and screen.find_element(("继续", "Continue", "再来一次", "Rematch", "晒一晒", "复盘对局"), role="button") is None
+                    and unknown_streak < 2
+                ):
+                    unknown_streak += 1
+                    if self.verbose:
+                        self.log(f"#{game_index}: ignoring transient GAME_OVER_OVERLAY without end buttons: {screen.all_texts()[:6]}")
+                    continue
                 self.engine.stop_ponder()
                 outcome = infer_game_outcome(screen, last_score)
+                if self.verbose:
+                    self.log(f"#{game_index} end screen texts: {screen.all_texts()[:8]}")
                 self.log(
                     f"Game #{game_index} finished ({outcome}) in {len(tracker.moves)} plies "
                     f"[{time.monotonic() - t0:.1f}s] (ui={ui_state})"
@@ -528,6 +780,19 @@ class DuolingoAutoPlayer:
                     moves=list(tracker.moves),
                     duration_sec=time.monotonic() - t0,
                 )
+            unknown_streak = 0
+
+            # If Duolingo's pawn-promotion popover is still open on screen, resolve it directly
+            if screen.contains_any(PROMO_HEADER_SIGNALS):
+                last_mv = tracker.moves[-1] if tracker.moves else ""
+                promo_piece = last_mv[4] if len(last_mv) == 5 else "q"
+                fallback_xy = (
+                    tracker.geometry.promotion_choice_screen_xy(last_mv[2:4], promo_piece, tracker.color)
+                    if tracker.geometry and len(last_mv) >= 4
+                    else None
+                )
+                self._tap_promotion_choice(promo_piece, screen, fallback_xy=fallback_xy)
+                continue
 
             im = tr.first_image()
             if im is None:
@@ -570,21 +835,37 @@ class DuolingoAutoPlayer:
                 time.sleep(1.5)
                 continue
 
-            # AMBIGUOUS: tolerate brief piece-slide animation frames before aborting
+            # AMBIGUOUS: tolerate 1 brief slide-animation frame, then self-heal and KEEP PLAYING
             ambiguous_streak += 1
             self._maybe_save_debug(f"g{game_index}_step_amb_{ambiguous_streak}", tr)
-            self.log(f"#{game_index} AMBIGUOUS ({ambiguous_streak}/4): {res.details}")
-            if ambiguous_streak >= 4:
+            self.log(f"#{game_index} AMBIGUOUS ({ambiguous_streak}): {res.details}")
+            if ambiguous_streak >= 2:
                 self.engine.stop_ponder()
-                return GameRecord(
-                    index=game_index,
-                    color=tracker.color,
-                    outcome="ambiguous",
-                    plies=len(tracker.moves),
-                    moves=list(tracker.moves),
-                    duration_sec=time.monotonic() - t0,
-                    note=res.details,
-                )
+                rec_res = tracker.recover_from_board(im, movetime_ms=self.movetime_ms)
+                if rec_res.status == "OK":
+                    ambiguous_streak = 0
+                    wait_streak = 0
+                    last_score = rec_res.score
+                    self.log(
+                        f"#{game_index} SELF-HEALED ({rec_res.details}) -> play "
+                        f"{rec_res.best_move} ({rec_res.gesture}, {rec_res.score})"
+                    )
+                    self.execute_move(rec_res, "recovered move")
+                    if self.ponder and rec_res.ponder_move:
+                        self.engine.start_ponder(
+                            tracker.moves,
+                            rec_res.ponder_move,
+                            movetime_ms=max(250, self.movetime_ms * 2),
+                            start_fen=tracker.start_fen,
+                        )
+                    continue
+                if rec_res.status == "WAIT":
+                    ambiguous_streak = 0
+                    wait_streak = 0
+                    self.log(f"#{game_index} SELF-HEALED ({rec_res.details}); waiting for opponent...")
+                    continue
+                self.log(f"#{game_index} Recovery retry pending: {rec_res.details}")
+                time.sleep(0.8)
 
         self.engine.stop_ponder()
         return GameRecord(
@@ -610,11 +891,351 @@ class DuolingoAutoPlayer:
             btn = select_post_game_button(screen)
             if btn:
                 self.log(f"Post-game tap: '{btn.clean_label}'")
-                self.pinky.tap(ref=btn.ref, intent=f"Post-game: {btn.clean_label}")
+                self._tap_ui_target(btn, intent=f"Post-game: {btn.clean_label}")
                 continue
             time.sleep(0.8)
 
+    def ensure_in_daily_puzzle(self, max_steps: int = 10) -> Tuple[str, ParsedScreen]:
+        """Navigate from Daily Puzzle calendar/lobby into an active daily puzzle board."""
+        tr = self.pinky.observe()
+        screen = tr.parsed_screen()
+        self._update_screen_size(screen)
+
+        if screen.bundle_id and screen.bundle_id != DUOLINGO_BUNDLE_ID:
+            self.log(f"Switching to Duolingo ({DUOLINGO_BUNDLE_ID})...")
+            tr = self.pinky.launch(DUOLINGO_BUNDLE_ID, intent="Open Duolingo for Daily Puzzle")
+            screen = tr.parsed_screen()
+            self._update_screen_size(screen)
+
+        for _ in range(max_steps):
+            if self.stop_requested:
+                break
+            state = detect_ui_state(screen)
+            if state in ("PUZZLE_ACTIVE", "MATCH_ACTIVE"):
+                return state, screen
+            if state == "PUZZLE_HOME":
+                start_btn = screen.find_element(PUZZLE_START_LABELS, role="button")
+                if start_btn:
+                    self.log(f"Opening daily puzzle via '{start_btn.clean_label}'...")
+                    tr = self.pinky.tap(ref=start_btn.ref, settle_ms=1000, intent="Open daily chess puzzle")
+                    screen = tr.parsed_screen()
+                    self._update_screen_size(screen)
+                    # Wait briefly for puzzle board ("退出") to render
+                    wtr = self.pinky.wait_for(any_texts=list(EXIT_MATCH_LABELS), timeout_ms=10000)
+                    screen = wtr.parsed_screen()
+                    self._update_screen_size(screen)
+                    continue
+                replay_btn = screen.find_element(PUZZLE_REPLAY_LABELS, role="button")
+                if replay_btn:
+                    if not self.replay_puzzle:
+                        self.log("Today's daily puzzle is already solved (pass --replay-puzzle to replay).")
+                        return "ALREADY_SOLVED", screen
+                    self.log(f"Replaying daily puzzle via '{replay_btn.clean_label}'...")
+                    tr = self.pinky.tap(ref=replay_btn.ref, settle_ms=1000, intent="Replay daily chess puzzle")
+                    screen = tr.parsed_screen()
+                    self._update_screen_size(screen)
+                    wtr = self.pinky.wait_for(any_texts=list(EXIT_MATCH_LABELS), timeout_ms=10000)
+                    screen = wtr.parsed_screen()
+                    self._update_screen_size(screen)
+                    continue
+                return state, screen
+            if state in ("PUZZLE_SOLVED", "GAME_OVER_OVERLAY", "POST_GAME_DIALOG"):
+                btn = select_post_game_button(screen)
+                if btn:
+                    self.log(f"Dismissing overlay via '{btn.clean_label}'...")
+                    tr = self.pinky.tap(ref=btn.ref, intent=f"Tap {btn.clean_label}")
+                    screen = tr.parsed_screen()
+                    self._update_screen_size(screen)
+                    continue
+            # Try opening Daily Puzzle directly if visible on current screen
+            entry_btn = screen.find_element(PUZZLE_HOME_SIGNALS + PUZZLE_START_LABELS, role="button")
+            if entry_btn:
+                self.log(f"Navigating to daily puzzle via '{entry_btn.clean_label}'...")
+                tr = self.pinky.tap(ref=entry_btn.ref, intent="Open daily puzzle entry")
+                screen = tr.parsed_screen()
+                self._update_screen_size(screen)
+                continue
+            if state == "DUOLINGO_OTHER_TAB":
+                tab = screen.find_element(CHESS_TAB_LABELS, role="button")
+                if tab:
+                    self.log("Navigating to Duolingo Chess tab...")
+                    tr = self.pinky.tap(ref=tab.ref, intent="Open Duolingo Chess tab")
+                    screen = tr.parsed_screen()
+                    self._update_screen_size(screen)
+                    continue
+            tr = self.pinky.observe(wait_ms=1200)
+            next_screen = tr.parsed_screen()
+            if next_screen.elements or "no change" not in next_screen.raw_text.lower():
+                screen = next_screen
+            self._update_screen_size(screen)
+
+        return detect_ui_state(screen), screen
+
+    def dismiss_post_puzzle_to_home(self, max_taps: int = 8) -> None:
+        """Click through daily puzzle completion overlays (e.g. 轻松碾压！ -> 继续)."""
+        for _ in range(max_taps):
+            if self.stop_requested:
+                return
+            tr = self.pinky.observe(wait_ms=800)
+            screen = tr.parsed_screen()
+            self._update_screen_size(screen)
+            state = detect_ui_state(screen)
+            if state in ("PUZZLE_HOME", "LOBBY", "PUZZLE_ACTIVE"):
+                return
+            btn = select_post_game_button(screen)
+            if btn:
+                self.log(f"Post-puzzle tap: '{btn.clean_label}'")
+                self.pinky.tap(ref=btn.ref, intent=f"Post-puzzle: {btn.clean_label}")
+                continue
+            time.sleep(0.7)
+
+    def play_daily_puzzle(self, puzzle_index: int = 1) -> GameRecord:
+        """Enter and solve an arbitrary-length Duolingo Daily Puzzle using Stockfish.
+
+        Works generically for any move count (1, 2, 3, 4+ moves; mate or tactical
+        material win) by recognizing the starting FEN, playing Stockfish's best line,
+        and matching each opponent reply via `GameTracker.step()` until solved.
+        """
+        t0 = time.monotonic()
+        self.engine.new_game()
+
+        entry_state, screen = self.ensure_in_daily_puzzle()
+        if entry_state == "ALREADY_SOLVED":
+            return GameRecord(
+                index=puzzle_index,
+                color="?",
+                outcome="already_solved",
+                plies=0,
+                duration_sec=time.monotonic() - t0,
+                note="daily puzzle already solved today",
+            )
+        if entry_state not in ("PUZZLE_ACTIVE", "MATCH_ACTIVE"):
+            return GameRecord(
+                index=puzzle_index,
+                color="?",
+                outcome="aborted",
+                plies=0,
+                duration_sec=time.monotonic() - t0,
+                note=f"could_not_enter_puzzle:{entry_state}",
+            )
+
+        puzzle_movetime = max(400, self.movetime_ms)
+        tracker = GameTracker(self.engine, move_mode=self.move_mode)
+        synced = False
+        ambiguous_streak = 0
+
+        # Step 1: Calibrate board, recognize arbitrary puzzle FEN, and play move 1
+        while not synced and not self.stop_requested:
+            tr = self.pinky.observe(screenshot=True, ocr=True, wait_ms=900)
+            screen = tr.parsed_screen()
+            self._update_screen_size(screen)
+            ui_state = detect_ui_state(screen)
+            if ui_state in ("PUZZLE_SOLVED", "POST_GAME_DIALOG", "GAME_OVER_OVERLAY", "PUZZLE_HOME"):
+                self.dismiss_post_puzzle_to_home()
+                return GameRecord(
+                    index=puzzle_index,
+                    color=tracker.color,
+                    outcome="win",
+                    plies=len(tracker.moves),
+                    moves=list(tracker.moves),
+                    duration_sec=time.monotonic() - t0,
+                    note=f"solved_immediately:{ui_state}",
+                )
+
+            im = tr.first_image()
+            if im is None:
+                continue
+
+            color_override = self.puzzle_color or infer_puzzle_color_hint(screen)
+            res = tracker.sync_puzzle(
+                im,
+                movetime_ms=puzzle_movetime,
+                fen_override=self.puzzle_fen,
+                color_override=color_override,
+                screen_w=self.screen_w,
+                screen_h=self.screen_h,
+                y0_override=self.board_y0,
+            )
+            if tracker.geometry and self.verbose:
+                self.log(f"Puzzle board geometry: {tracker.geometry.to_dict()}")
+
+            if res.status == "OK":
+                synced = True
+                self.log(
+                    f"Puzzle #{puzzle_index} synced as {res.color.upper()} | "
+                    f"play {res.best_move} ({res.gesture}, {res.score or 'eval'}) | {res.details}"
+                )
+                self.execute_move(res, "puzzle move 1")
+                if self.dry_run:
+                    return GameRecord(
+                        index=puzzle_index,
+                        color=tracker.color,
+                        outcome="dry_run",
+                        plies=len(tracker.moves),
+                        moves=list(tracker.moves),
+                        duration_sec=time.monotonic() - t0,
+                        note=res.details,
+                    )
+                if self.ponder and res.ponder_move:
+                    self.engine.start_ponder(
+                        tracker.moves,
+                        res.ponder_move,
+                        movetime_ms=max(300, puzzle_movetime),
+                        start_fen=tracker.start_fen,
+                    )
+            else:
+                ambiguous_streak += 1
+                self._maybe_save_debug(f"p{puzzle_index}_sync_amb_{ambiguous_streak}", tr)
+                self.log(f"Puzzle #{puzzle_index} sync AMBIGUOUS ({ambiguous_streak}/3): {res.details}")
+                if ambiguous_streak >= 3:
+                    return GameRecord(
+                        index=puzzle_index,
+                        color=tracker.color,
+                        outcome="ambiguous",
+                        plies=len(tracker.moves),
+                        moves=list(tracker.moves),
+                        duration_sec=time.monotonic() - t0,
+                        note=res.details,
+                    )
+
+        # Step 2: Generic reply loop for ANY puzzle move count (1, 2, 3, 4+ moves)
+        ambiguous_streak = 0
+        wait_streak = 0
+        while not self.stop_requested:
+            poll_wait = 900 if wait_streak < 3 else 1400
+            tr = self.pinky.observe(screenshot=True, wait_ms=poll_wait)
+            screen = tr.parsed_screen()
+            self._update_screen_size(screen)
+            ui_state = detect_ui_state(screen)
+
+            if ui_state in ("PUZZLE_SOLVED", "POST_GAME_DIALOG", "GAME_OVER_OVERLAY", "PUZZLE_HOME"):
+                self.engine.stop_ponder()
+                self.log(
+                    f"Puzzle #{puzzle_index} solved in {len(tracker.moves)} plies "
+                    f"[{time.monotonic() - t0:.1f}s] (ui={ui_state})"
+                )
+                self.dismiss_post_puzzle_to_home()
+                return GameRecord(
+                    index=puzzle_index,
+                    color=tracker.color,
+                    outcome="win",
+                    plies=len(tracker.moves),
+                    moves=list(tracker.moves),
+                    duration_sec=time.monotonic() - t0,
+                    note=f"fen={tracker.start_fen}",
+                )
+
+            if ui_state == "PUZZLE_RETRY":
+                self.engine.stop_ponder()
+                self._maybe_save_debug(f"p{puzzle_index}_wrong_move", tr)
+                self.log(f"Puzzle #{puzzle_index}: Duolingo flagged a wrong move; stopping cleanly.")
+                return GameRecord(
+                    index=puzzle_index,
+                    color=tracker.color,
+                    outcome="aborted",
+                    plies=len(tracker.moves),
+                    moves=list(tracker.moves),
+                    duration_sec=time.monotonic() - t0,
+                    note=f"wrong_move_prompt fen={tracker.start_fen}",
+                )
+
+            im = tr.first_image()
+            if im is None:
+                continue
+
+            res = tracker.step(im, movetime_ms=puzzle_movetime)
+
+            if res.status == "WAIT":
+                wait_streak += 1
+                ambiguous_streak = 0
+                # If puzzle already finished without a text banner after long wait, re-check OCR
+                if wait_streak >= 8:
+                    ocr_tr = self.pinky.observe(ocr=True, wait_ms=500)
+                    ocr_state = detect_ui_state(ocr_tr.parsed_screen())
+                    if ocr_state in ("PUZZLE_SOLVED", "POST_GAME_DIALOG", "GAME_OVER_OVERLAY", "PUZZLE_HOME"):
+                        self.engine.stop_ponder()
+                        self.dismiss_post_puzzle_to_home()
+                        return GameRecord(
+                            index=puzzle_index,
+                            color=tracker.color,
+                            outcome="win",
+                            plies=len(tracker.moves),
+                            moves=list(tracker.moves),
+                            duration_sec=time.monotonic() - t0,
+                            note=f"fen={tracker.start_fen}",
+                        )
+                continue
+
+            if res.status == "OK":
+                wait_streak = 0
+                ambiguous_streak = 0
+                ply_no = (len(tracker.moves) + 1) // 2
+                cache_tag = " [ponder-hit]" if res.from_ponder_cache else ""
+                self.log(
+                    f"Puzzle #{puzzle_index} M{ply_no}: opp={res.opp_move} -> {res.best_move} "
+                    f"({res.gesture}, {res.score}){cache_tag}"
+                )
+                self.execute_move(res, f"puzzle move {ply_no}")
+                if self.ponder and res.ponder_move:
+                    self.engine.start_ponder(
+                        tracker.moves,
+                        res.ponder_move,
+                        movetime_ms=max(300, puzzle_movetime),
+                        start_fen=tracker.start_fen,
+                    )
+                continue
+
+            if res.status == "RETRY_LAST":
+                wait_streak = 0
+                ambiguous_streak = 0
+                self.log(
+                    f"Puzzle #{puzzle_index}: previous move {res.best_move} did not register — retrying via double-tap"
+                )
+                self.execute_move(res, "puzzle retry")
+                continue
+
+            if res.status == "GAME_OVER":
+                self.engine.stop_ponder()
+                self.log(f"Puzzle #{puzzle_index}: Stockfish reports no legal moves; awaiting solved overlay...")
+                time.sleep(1.2)
+                continue
+
+            ambiguous_streak += 1
+            self._maybe_save_debug(f"p{puzzle_index}_step_amb_{ambiguous_streak}", tr)
+            self.log(f"Puzzle #{puzzle_index} AMBIGUOUS ({ambiguous_streak}/4): {res.details}")
+            if ambiguous_streak >= 4:
+                self.engine.stop_ponder()
+                return GameRecord(
+                    index=puzzle_index,
+                    color=tracker.color,
+                    outcome="ambiguous",
+                    plies=len(tracker.moves),
+                    moves=list(tracker.moves),
+                    duration_sec=time.monotonic() - t0,
+                    note=res.details,
+                )
+
+        self.engine.stop_ponder()
+        return GameRecord(
+            index=puzzle_index,
+            color=tracker.color,
+            outcome="cancelled",
+            plies=len(tracker.moves),
+            moves=list(tracker.moves),
+            duration_sec=time.monotonic() - t0,
+        )
+
     def run_session(self, target_games: int = 1, target_wins: Optional[int] = None) -> List[GameRecord]:
+        if self.mode == "puzzle":
+            rec = self.play_daily_puzzle(puzzle_index=1)
+            self.records.append(rec)
+            if self.save_dir and rec.moves:
+                self.save_dir.mkdir(parents=True, exist_ok=True)
+                (self.save_dir / f"puzzle_1_{rec.outcome}.json").write_text(
+                    json.dumps(rec.__dict__, indent=2), encoding="utf-8"
+                )
+            return self.records
+
         wins = 0
         game_idx = 0
         while not self.stop_requested:
@@ -687,9 +1308,27 @@ def build_arg_parser() -> argparse.ArgumentParser:
     p.add_argument("--wins", type=int, default=None, help="Play until reaching N wins (overrides --games)")
     p.add_argument(
         "--mode",
-        choices=("random", "oscar", "current"),
+        choices=("random", "oscar", "current", "puzzle"),
         default="random",
-        help="random=随机对手, oscar=挑战奥斯卡, current=接管当前进行中的棋局",
+        help="random=随机对手, oscar=挑战奥斯卡, current=接管当前棋局, puzzle=每日谜题",
+    )
+    p.add_argument("--fen", type=str, default=None, help="Optional verified starting FEN for --mode puzzle")
+    p.add_argument(
+        "--color",
+        choices=("w", "b"),
+        default=None,
+        help="Optional player side override (w/b) for --mode puzzle",
+    )
+    p.add_argument(
+        "--init-moves",
+        type=str,
+        default=None,
+        help="Optional space-separated UCI moves to resume a mid-game match in --mode current",
+    )
+    p.add_argument(
+        "--replay-puzzle",
+        action="store_true",
+        help="In --mode puzzle, tap '重来'/'Replay' if today's puzzle is already solved",
     )
     p.add_argument("--movetime", type=int, default=150, help="Stockfish search time per move in ms")
     p.add_argument("--skill-level", type=int, default=20, help="Stockfish Skill Level 0..20 (default: 20)")
@@ -743,6 +1382,10 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
                 dry_run=args.dry_run,
                 save_dir=args.save_dir,
                 verbose=args.verbose,
+                puzzle_fen=args.fen,
+                puzzle_color=args.color,
+                replay_puzzle=args.replay_puzzle,
+                init_moves=args.init_moves.split() if args.init_moves else None,
             )
 
             def _handle_sig(signum: int, _frame: object) -> None:

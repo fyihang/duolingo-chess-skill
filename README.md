@@ -2,7 +2,7 @@
 
 **English** | [简体中文](./README.zh-CN.md) | [Français](./README.fr.md)
 
-A **2-in-1 standalone terminal runner + reusable Agent Skill** for automating Duolingo Chess using **[Pinky](https://github.com/DIYgod/pinky) MCP**, local pixel-based board recognition, and a persistent **Stockfish** UCI engine.
+A **2-in-1 standalone terminal runner + reusable Agent Skill** for automating Duolingo Chess matches and Daily Puzzles using **[Pinky](https://github.com/DIYgod/pinky) MCP**, local pixel & piece-silhouette board recognition, and a persistent **Stockfish** UCI engine.
 
 > **Environment & Prerequisite**
 > - **Built & tested on Mac + iPhone** (macOS host running Pinky + Stockfish, connected to a real iPhone running Duolingo iOS).
@@ -17,22 +17,24 @@ A **2-in-1 standalone terminal runner + reusable Agent Skill** for automating Du
 duolingo-chess-skill/
 ├── SKILL.md                   # Agent Skill entrypoint (Agent Skills / Antigravity spec)
 ├── references/
-│   └── sop.md                 # UI state machine, Agent fallback templates, promotion & recovery SOP
+│   └── sop.md                 # UI state machine, Agent fallback templates, Daily Puzzle, promotion & recovery SOP
 ├── scripts/
-│   ├── chess_engine.py        # Dynamic board calibration, dark/light vision, persistent Stockfish + pondering
-│   ├── pinky_mcp.py           # Zero-dependency stdio JSON-RPC 2.0 client for Pinky MCP
-│   └── auto_play.py           # Standalone autonomous runner (lobby, multi-game, cooldown guard, hybrid moves)
-├── tests/                     # Unit tests (synthetic boards, mock MCP server, UI state machine)
+│   ├── chess_engine.py        # Dynamic calibration, dark/light vision, 16×16 FEN recognition, self-healing recovery, Stockfish + ponder
+│   ├── pinky_mcp.py           # Zero-dependency stdio JSON-RPC 2.0 client for Pinky MCP (elements, OCR, toasts, images)
+│   └── auto_play.py           # Standalone autonomous runner (random/Oscar matches, Daily Puzzles, mid-game takeover, cooldown guard)
+├── tests/                     # Unit tests (synthetic boards, FEN recognition, mock MCP server, UI state machine)
 └── install-skill.sh           # Optional installer (symlink or copy to ~/.agents/skills/duolingo-chess)
 ```
 
 ### Key Highlights
 
-- **Standalone & Zero-Token Execution**: `scripts/auto_play.py` speaks directly to local Pinky MCP over stdio JSON-RPC with no LLM round-trip latency (~1–2s per move), eliminating Duolingo's 20-second move-1 timeout risk when playing Black.
+- **Standalone & Zero-Token Execution**: `scripts/auto_play.py` talks directly to local Pinky MCP over stdio JSON-RPC with no LLM round-trip latency (~1–2s per move), eliminating Duolingo's 20-second move-1 timeout risk when playing Black.
 - **Persistent Stockfish + Background Pondering**: Keeps a single Stockfish UCI process alive across moves and precomputes responses to the predicted opponent reply while the opponent thinks (0 ms cache hits).
-- **Dynamic Board Calibration**: Auto-detects the 8×8 checkerboard geometry across portrait screen resolutions and dark/light themes (with `--board-y0` manual override if needed).
-- **Hybrid Zero-Drop Gestures**: Uses fast `phone_drag` for single-square moves and initial 2-square pawn pushes, and automatically switches to reliable `phone_batch` double-tap for multi-square slides, knight jumps, castling, promotions, and retries.
-- **Safety & Recovery**: Handles pawn promotion pickers, post-game victory/leaderboard/reward popups, `RETRY_LAST` unregistered-move retries, matchmaking cooldown detection, and guaranteed `phone_release` on exit or `Ctrl+C`.
+- **Dynamic Board Calibration**: Auto-detects the 8×8 checkerboard geometry across portrait screen resolutions, dark/light themes, and both standard match (`y0≈832`) and low-contrast Daily Puzzle (`y0≈930`) layouts (with `--board-y0` manual override if needed).
+- **Daily Puzzle Solver (`--mode puzzle`, Any Position & Move Count)**: Recognizes arbitrary puzzle FENs locally via resolution- and theme-invariant 16×16 exterior-BFS piece silhouettes (`P, N, B, R, Q, K`), auto-learns exact phone/theme templates from `startpos` (or via `learn_templates`), validates White/Black orientation legality, solves any mate-in-N or tactical material-winning line with Stockfish, and loops dynamically via `GameTracker.step()` until completion — never hardcoding a fixed move count.
+- **Self-Healing Desync Recovery & Mid-Game Resume**: If an animation slip or dropped frame triggers `AMBIGUOUS`, `GameTracker.recover_from_board()` automatically rewinds 1–4 recent plies or falls back to full visual FEN re-sync so matches continue without aborting. Also supports taking over live games via `--mode current` (optionally with `--init-moves`).
+- **Hybrid Zero-Drop Gestures**: Uses fast `phone_drag` for single-square moves (8 surrounding squares), knight jumps (`1×2` / `2×1`, which have no legal intermediate drop squares), and initial 2-square pawn pushes; automatically switches to reliable `phone_batch` double-tap for multi-square slides (Q/R/B), castling, promotions, and retries.
+- **Horizontal Promotion & UI Resilience**: Resolves Duolingo's horizontal `"兵升变"` / `"Promote"` popover (`Q, R, B, N` left-to-right via accessibility ref, OCR header anchor, or geometry fallback), handles post-game / post-puzzle victory/leaderboard popups (avoiding share/review buttons), parses `toast:` messages and OCR button fallbacks, retries lobby start taps via coordinates on partial diffs, detects matchmaking cooldowns, and guarantees `phone_release` on exit or `Ctrl+C`.
 
 ---
 
@@ -63,11 +65,30 @@ python3 scripts/auto_play.py --wins 2 --mode random --movetime 150
 # Play against Oscar AI with optional human-like pacing and adjustable strength
 python3 scripts/auto_play.py --games 1 --mode oscar --skill-level 15 --human-delay 0.5,1.5
 
-# Attach to a match already open on your iPhone (--dry-run observes and calculates without tapping)
+# Enter and solve today's Daily Puzzle automatically (works for any move count)
+python3 scripts/auto_play.py --mode puzzle
+
+# Replay an already-solved Daily Puzzle, or pass a manually verified FEN / side override
+python3 scripts/auto_play.py --mode puzzle --replay-puzzle
+python3 scripts/auto_play.py --mode puzzle --fen "<FEN>" --color w
+
+# Attach to a match already open on your iPhone (optionally seed known UCI moves or --dry-run)
 python3 scripts/auto_play.py --mode current --dry-run
+python3 scripts/auto_play.py --mode current --init-moves "e2e4 e7e5 g1f3"
 
 # Inspect all CLI flags
 python3 scripts/auto_play.py --help
+```
+
+### Engine & Vision CLI Utilities (`scripts/chess_engine.py`)
+
+Useful for calibration, Agent-driven fallback, or caching exact piece templates for your phone/theme:
+
+```bash
+python3 scripts/chess_engine.py calibrate /path/to/board.jpg --screen-w 1170 --screen-h 2532
+python3 scripts/chess_engine.py learn_templates /path/to/startpos.jpg
+python3 scripts/chess_engine.py recognize /path/to/puzzle.jpg
+python3 scripts/chess_engine.py sync_puzzle /path/to/puzzle.jpg 500
 ```
 
 > On the first run of the standalone client, Pinky shows an approval card on macOS. Approve it once in Pinky and the script resumes automatically. Press `Ctrl+C` or click **Stop** in Pinky at any time to cleanly release your iPhone.
@@ -76,7 +97,7 @@ python3 scripts/auto_play.py --help
 
 ## Usage 2: Install as a Reusable Agent Skill
 
-To invoke this workflow from any new Agent conversation (e.g. *"Win 2 random Duolingo Chess matches on my iPhone"*), install the skill once:
+To invoke this workflow from any new Agent conversation (e.g. *"Win 2 random Duolingo Chess matches on my iPhone"* or *"Solve today's Duolingo Daily Chess Puzzle"*), install the skill once:
 
 ```bash
 # Symlink into ~/.agents/skills/duolingo-chess (default, cross-runtime; stays in sync with git)
@@ -93,7 +114,7 @@ To invoke this workflow from any new Agent conversation (e.g. *"Win 2 random Duo
 
 ## Running Tests
 
-All unit tests run locally using Python stdlib `unittest`, Pillow, and Stockfish (without touching your iPhone):
+All 20 unit tests run locally using Python stdlib `unittest`, Pillow, and Stockfish (without touching your iPhone):
 
 ```bash
 python3 -m unittest discover -s tests -v

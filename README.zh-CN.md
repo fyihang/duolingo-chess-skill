@@ -2,7 +2,7 @@
 
 [English](./README.md) | **简体中文** | [Français](./README.fr.md)
 
-一套 **「终端独立高速运行 + 可复用 Agent Skill」二合一** 的 Duolingo 国际象棋自动化项目，基于前置应用 **[Pinky](https://github.com/DIYgod/pinky) MCP**、本地像素识盘与常驻 **Stockfish** UCI 引擎构建。
+一套 **「终端独立高速运行 + 可复用 Agent Skill」二合一** 的 Duolingo 国际象棋自动化项目，支持排位随机对局、奥斯卡 AI 对战与**每日谜题破解**，基于前置应用 **[Pinky](https://github.com/DIYgod/pinky) MCP**、本地像素与棋子轮廓识盘及常驻 **Stockfish** UCI 引擎构建。
 
 > **环境与前置依赖说明**
 > - **构建与验证环境**：本项目基于 **Mac + iPhone** 环境构建与实测（macOS 运行 Pinky 与 Stockfish，连接真机 iPhone 上的 Duolingo iOS 客户端）。
@@ -17,12 +17,12 @@
 duolingo-chess-skill/
 ├── SKILL.md                   # Agent Skill 入口（符合 Antigravity / Agent Skills 规范）
 ├── references/
-│   └── sop.md                 # UI 状态机、Agent 兜底模板、兵升变与异常排障手册
+│   └── sop.md                 # UI 状态机、Agent 兜底模板、每日谜题、兵升变与异常排障手册
 ├── scripts/
-│   ├── chess_engine.py        # 动态棋盘标定 + 深浅色像素识盘 + 常驻 Stockfish + 后台 Ponder 预思考
-│   ├── pinky_mcp.py           # 零第三方依赖的 Pinky stdio JSON-RPC 2.0 客户端
-│   └── auto_play.py           # 独立挂机主程序（大厅导航、多局连打、冷却检测、混合落子）
-├── tests/                     # 单元测试（合成棋盘、Mock MCP 服务、UI 状态机）
+│   ├── chess_engine.py        # 动态标定 + 深浅色识盘 + 16×16 棋子轮廓 FEN 识别 + 自愈恢复 + 常驻 Stockfish/Ponder
+│   ├── pinky_mcp.py           # 零第三方依赖的 Pinky stdio JSON-RPC 2.0 客户端（元素/OCR/Toast/截图解析）
+│   └── auto_play.py           # 独立挂机主程序（随机/奥斯卡对局、每日谜题破解、中局接管、冷却检测）
+├── tests/                     # 单元测试（合成棋盘、FEN 识别、Mock MCP 服务、UI 状态机）
 └── install-skill.sh           # 可选安装脚本（软链接或复制到 ~/.agents/skills/duolingo-chess）
 ```
 
@@ -30,9 +30,11 @@ duolingo-chess-skill/
 
 - **零 Token 极速独立运行**：`scripts/auto_play.py` 通过 stdio 直连本地 Pinky MCP，无大模型往返延迟，单步识别 + 算步 + 落子约 `1~2s`，彻底避免执黑 20 秒首步超时判负。
 - **常驻 Stockfish + 后台 Ponder 预思考**：单进程复用 Stockfish，在对手思考期间后台预计算应对主变，命中即 `0ms` 秒回。
-- **动态棋盘标定 & 多分辨率自适应**：自动检测 8×8 棋盘边界并按比例采样，兼容深/浅色主题与不同竖屏分辨率，也支持 `--board-y0` 手动指定。
-- **混合落子策略（零掉子）**：单格移动与开局直推两格采用快速 `phone_drag`，长距离滑行、马跳、王车易位、升变与重试自动切换为 `phone_batch` 双次点击，杜绝 iOS 长距离拖子中途掉落。
-- **完善兜底机制**：支持兵升变弹窗点选、战后胜利/段位/排行榜弹窗自动跳过、`RETRY_LAST` 未落子自动重试、匹配冷却识别与安全退场，以及 `Ctrl+C` 时强制 `phone_release`。
+- **动态棋盘标定 & 多分辨率自适应**：基于逐行棋盘格交替校验自动检测 8×8 棋盘边界，兼容深/浅色主题、常规对局（`y0≈832`）与浅色低对比度每日谜题（`y0≈930`）布局，也支持 `--board-y0` 手动指定。
+- **每日谜题通用求解（`--mode puzzle`，不限残局与步数）**：通过外边界 BFS 轮廓提取实现分辨率/主题无关的 16×16 棋子类型（`P/N/B/R/Q/K`）本地识盘与任意残局 FEN 还原（支持对局首盘自动学习真机模板、`learn_templates` 单独学习及 `--fen`/`--color` 手动覆盖），结合将军合法性校验自动判断黑白方向，由 Stockfish 动态求解任意步数的将杀或战术得子路线，并复用 `GameTracker.step()` 逐手应着直至破解完成，不写死固定步数。
+- **断帧自愈恢复 & 中局接管**：遇到动画滑帧或识别 `AMBIGUOUS` 时，`GameTracker.recover_from_board()` 会先回溯 1–4 半回合纠偏，必要时自动回退至全盘视觉 FEN 重建并无缝续打；同时支持 `--mode current` 直接接管进行中的对局（可选 `--init-moves` 注入已有走法）。
+- **混合落子策略（零掉子）**：单格移动（周围 8 格）、马跳（`1×2`/`2×1`，无中途合法落点）与开局直推两格采用快速 `phone_drag`；长距离滑行（后/车/象）、王车易位、升变与重试自动切换为 `phone_batch` 双次点击，杜绝 iOS 长距离拖子中途掉落。
+- **水平升变弹窗与 UI 鲁棒性**：适配 Duolingo 真实的水平 `"兵升变"` / `"Promote"` 弹窗（从左到右 Q/R/B/N，支持无障碍按钮、OCR 标题锚点及几何坐标兜底，并可自动解除遗留弹窗）；支持 `toast:` 与无坐标节点解析、OCR 按钮兜底、大厅开局坐标重试、战后/谜题弹窗自动跳过（避开分享与复盘）、`RETRY_LAST` 重试、匹配冷却识别及 `Ctrl+C` 强制 `phone_release`。
 
 ---
 
@@ -63,11 +65,30 @@ python3 scripts/auto_play.py --wins 2 --mode random --movetime 150
 # 挑战奥斯卡 AI（支持 --skill-level 0..20 调棋力与 --human-delay 拟人延迟）
 python3 scripts/auto_play.py --games 1 --mode oscar --skill-level 15 --human-delay 0.5,1.5
 
-# 接管 iPhone 屏幕上已经开局的棋局（--dry-run 仅识盘算步不点击，适合首次验证）
+# 进入并自动破解今日每日谜题（通用多步求解，不限步数）
+python3 scripts/auto_play.py --mode puzzle
+
+# 若今日已破解可加 --replay-puzzle 重玩，或手动传入已核对的 FEN / 执子方
+python3 scripts/auto_play.py --mode puzzle --replay-puzzle
+python3 scripts/auto_play.py --mode puzzle --fen "<FEN>" --color w
+
+# 接管 iPhone 屏幕上已经开局的棋局（支持 --dry-run 仅算步不点击，或用 --init-moves 续接）
 python3 scripts/auto_play.py --mode current --dry-run
+python3 scripts/auto_play.py --mode current --init-moves "e2e4 e7e5 g1f3"
 
 # 查看全部命令行参数
 python3 scripts/auto_play.py --help
+```
+
+### 识盘与引擎 CLI 工具（`scripts/chess_engine.py`）
+
+可用于单图棋盘标定、Agent 兜底步进，或为当前机型/主题缓存精确棋子模板：
+
+```bash
+python3 scripts/chess_engine.py calibrate /path/to/board.jpg --screen-w 1170 --screen-h 2532
+python3 scripts/chess_engine.py learn_templates /path/to/startpos.jpg
+python3 scripts/chess_engine.py recognize /path/to/puzzle.jpg
+python3 scripts/chess_engine.py sync_puzzle /path/to/puzzle.jpg 500
 ```
 
 > 首次以独立脚本连接 Pinky 时，Pinky 会在 Mac 上弹出一次授权卡片，点击同意后脚本将自动继续；运行中可随时按 `Ctrl+C` 或在 Pinky 窗口点击 **Stop** 安全释放 iPhone。
@@ -76,7 +97,7 @@ python3 scripts/auto_play.py --help
 
 ## 用法二：安装为全局 Agent Skill（新对话一句话唤起）
 
-如需在任意新对话中通过自然语言（例如 *“帮我用 Duolingo 赢两盘随机棋”*）自动调用本 Skill，执行一次安装脚本即可：
+如需在任意新对话中通过自然语言（例如 *“帮我用 Duolingo 赢两盘随机棋”* 或 *“帮我解一下今天的 Duolingo 每日象棋谜题”*）自动调用本 Skill，执行一次安装脚本即可：
 
 ```bash
 # 默认以软链接安装到跨运行时目录 ~/.agents/skills/duolingo-chess（随仓库更新自动生效）
@@ -93,7 +114,7 @@ python3 scripts/auto_play.py --help
 
 ## 本地测试
 
-所有测试仅使用 Python 标准库 `unittest`、Pillow 与本地 Stockfish（不会操作你的 iPhone）：
+全部 20 项单元测试仅使用 Python 标准库 `unittest`、Pillow 与本地 Stockfish（不会操作你的 iPhone）：
 
 ```bash
 python3 -m unittest discover -s tests -v

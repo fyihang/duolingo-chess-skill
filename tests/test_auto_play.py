@@ -21,6 +21,8 @@ class TestUIStateMachine(unittest.TestCase):
             '[11] button "挑战奥斯卡" @585,1154\n'
             '[13] button "挑战随机对手" @585,1664 selected\n'
             '[14] button "开始对局、+\u200e30\u200e 经验" @585,1900\n'
+            '[16] text "对战记录" @585,2116\n'
+            '[18] button "复盘对局" @986,2293\n'
         )
         self.assertEqual(ap.detect_ui_state(screen), "LOBBY")
 
@@ -55,6 +57,12 @@ class TestUIStateMachine(unittest.TestCase):
         self.assertEqual(ap.detect_ui_state(cd), "COOLDOWN")
         self.assertEqual(ap.extract_cooldown_seconds(cd), 58 * 60 + 6)
 
+        # wait_for timeout echoing searched keywords must NOT trigger COOLDOWN
+        wf_timeout = parse_screen(
+            'timeout · waited 35000ms for any of ["退出", "你弃局太多了", "Please wait"]\n'
+        )
+        self.assertEqual(ap.detect_ui_state(wf_timeout), "UNKNOWN")
+
     def test_post_game_avoids_share_and_review(self) -> None:
         lb = parse_screen(
             "screen 1170x2532 · app: Duolingo (com.duolingo.DuolingoMobile) · portrait · keyboard hidden\n"
@@ -75,9 +83,35 @@ class TestUIStateMachine(unittest.TestCase):
         self.assertEqual(ap.detect_ui_state(milestone), "POST_GAME_DIALOG")
         self.assertEqual(ap.select_post_game_button(milestone).ref, 188)
 
+        # Rank-up celebration modal where buttons are only exposed via OCR
+        rank_up = parse_screen(
+            "screen 1170x2532 · app: Duolingo (com.duolingo.DuolingoMobile) · portrait · keyboard hidden\n"
+            '[116] text "看你多厉害！你的赢局数正在飞速上升。" @585,1844\n'
+            'ocr "象阶" @583,674\n'
+            'ocr "晒一下" @582,2149\n'
+            'ocr "继续" @584,2313\n'
+        )
+        self.assertEqual(ap.detect_ui_state(rank_up), "POST_GAME_DIALOG")
+        ru_btn = ap.select_post_game_button(rank_up)
+        self.assertIsNotNone(ru_btn)
+        self.assertEqual(ru_btn.ref, -1)
+        self.assertEqual((ru_btn.x, ru_btn.y), (584, 2313))
+
+        # Daily quest completion chest popup
+        chest = parse_screen(
+            "screen 1170x2532 · app: Duolingo (com.duolingo.DuolingoMobile) · portrait · keyboard hidden\n"
+            '[118] text "所有每日特别任务都完成啦！" @585,486\n'
+            '[129] button "打开宝箱" @585,2310\n'
+        )
+        self.assertEqual(ap.detect_ui_state(chest), "POST_GAME_DIALOG")
+        self.assertEqual(ap.select_post_game_button(chest).ref, 129)
+
     def test_outcome_inference(self) -> None:
         timeout = parse_screen('[31] text "你超时了！" @228,2147\n[30] button "继续" @669,2310\n')
         self.assertEqual(ap.infer_game_outcome(timeout, "cp 50"), "loss")
+
+        opp_resigned = parse_screen('[34] text "你的对手认输了！" @386,2147\n[33] button "继续" @669,2310\n')
+        self.assertEqual(ap.infer_game_outcome(opp_resigned, "cp 1060"), "win")
 
         mate_win = parse_screen('[30] button "继续" @585,2310\n')
         self.assertEqual(ap.infer_game_outcome(mate_win, "mate 1"), "win")
@@ -88,6 +122,77 @@ class TestUIStateMachine(unittest.TestCase):
         self.assertEqual(args.mode, "oscar")
         self.assertEqual(args.human_delay, (0.2, 0.8))
         self.assertTrue(args.ponder)
+
+    def test_daily_puzzle_ui_states_and_buttons(self) -> None:
+        puzzle_home = parse_screen(
+            "screen 1170x2532 · app: Duolingo (com.duolingo.DuolingoMobile) · portrait · keyboard hidden\n"
+            '[35] text "多儿每日谜题" @585,225\n'
+            '[37] button "破解谜题" @585,1377\n'
+        )
+        self.assertEqual(ap.detect_ui_state(puzzle_home), "PUZZLE_HOME")
+
+        puzzle_home_done = parse_screen(
+            "screen 1170x2532 · app: Duolingo (com.duolingo.DuolingoMobile) · portrait · keyboard hidden\n"
+            '[35] text "多儿每日谜题" @585,225\n'
+            '[53] button "重来" @319,1377\n'
+            '[54] button "去分享" @850,1377\n'
+        )
+        self.assertEqual(ap.detect_ui_state(puzzle_home_done), "PUZZLE_HOME")
+
+        puzzle_active = parse_screen(
+            "screen 1170x2532 · app: Duolingo (com.duolingo.DuolingoMobile) · portrait · keyboard hidden\n"
+            '[27] button "退出" @108,252\n'
+            '[45] text "\u200e3\u200e 步内破解" @585,474\n'
+            '[46] text "谜题时间！让我看看你的实力，高手！" @738,745\n'
+        )
+        self.assertEqual(ap.detect_ui_state(puzzle_active), "PUZZLE_ACTIVE")
+        self.assertIsNone(ap.infer_puzzle_color_hint(puzzle_active))
+
+        puzzle_solved = parse_screen(
+            "screen 1170x2532 · app: Duolingo (com.duolingo.DuolingoMobile) · portrait · keyboard hidden\n"
+            '[27] button "退出" @108,252\n'
+            '[47] text "太棒了！下次见！" @678,745\n'
+            '[48] text "完美破解！" @278,2123\n'
+            '[49] button "轻松碾压！" @585,2286\n'
+        )
+        self.assertEqual(ap.detect_ui_state(puzzle_solved), "PUZZLE_SOLVED")
+        btn = ap.select_post_game_button(puzzle_solved)
+        self.assertIsNotNone(btn)
+        self.assertEqual(btn.ref, 49)
+
+        puzzle_summary = parse_screen(
+            "screen 1170x2532 · app: Duolingo (com.duolingo.DuolingoMobile) · portrait · keyboard hidden\n"
+            '[50] button "分享战绩" @585,2142\n'
+            '[51] button "继续" @585,2310\n'
+            'ocr "完美解决！" @536,1376\n'
+        )
+        self.assertEqual(ap.detect_ui_state(puzzle_summary), "PUZZLE_SOLVED")
+        btn2 = ap.select_post_game_button(puzzle_summary)
+        self.assertIsNotNone(btn2)
+        self.assertEqual(btn2.ref, 51)
+
+        puzzle_retry = parse_screen(
+            "screen 1170x2532 · app: Duolingo (com.duolingo.DuolingoMobile) · portrait · keyboard hidden\n"
+            '[27] button "退出" @108,252\n'
+            '[46] text "再试一次！" @738,745\n'
+        )
+        self.assertEqual(ap.detect_ui_state(puzzle_retry), "PUZZLE_RETRY")
+
+        self.assertEqual(
+            ap.infer_puzzle_color_hint(parse_screen('[1] text "黑方行棋" @500,500\n')), "b"
+        )
+        self.assertEqual(
+            ap.infer_puzzle_color_hint(parse_screen('[1] text "White to move" @500,500\n')), "w"
+        )
+
+    def test_arg_parser_puzzle_mode(self) -> None:
+        args = ap.build_arg_parser().parse_args(
+            ["--mode", "puzzle", "--fen", "6k1/5ppp/8/8/8/8/5PPP/3R2K1 w - - 0 1", "--color", "w", "--replay-puzzle"]
+        )
+        self.assertEqual(args.mode, "puzzle")
+        self.assertEqual(args.color, "w")
+        self.assertTrue(args.replay_puzzle)
+        self.assertIn("3R2K1", args.fen)
 
 
 if __name__ == "__main__":

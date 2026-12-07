@@ -31,9 +31,10 @@ SCREEN_HDR_RE = re.compile(
     r"screen\s+(\d+)x(\d+)\s+·\s+app:\s+([^\(·]+?)(?:\s+\(([^)]+)\))?\s+·"
 )
 ELEMENT_RE = re.compile(
-    r"^\s*(?:[+~-]\s+)?\[(\d+)\]\s+(\w+)(?:\s+\"(.*?)\")?\s+@(\d+),(\d+)(?:\s+(.*))?$"
+    r"^\s*(?:[+~-]\s+)?\[(\d+)\]\s+(\w+)(?:\s+\"(.*?)\")?(?:\s+@(\d+),(\d+))?(?:\s+(.*))?$"
 )
 OCR_RE = re.compile(r"^\s*(?:[+~-]\s+)?ocr\s+\"(.*?)\"\s+@(\d+),(\d+)\s*$")
+TOAST_RE = re.compile(r"^\s*toast:\s+\"(.*?)\"\s*$")
 APPROVAL_ID_RE = re.compile(r"approval_id[\s:=]+[\"']?([A-Za-z0-9_.:-]+)[\"']?")
 DEVICE_ID_RE = re.compile(r"^device:\s*(\S+)\s*$", re.MULTILINE)
 
@@ -50,6 +51,7 @@ class UIElement:
     x: int
     y: int
     state: str = ""
+    has_coords: bool = True
 
     @property
     def clean_label(self) -> str:
@@ -84,14 +86,19 @@ class ParsedScreen:
     bundle_id: str = ""
     elements: List[UIElement] = field(default_factory=list)
     ocr: List[OCRItem] = field(default_factory=list)
+    toasts: List[str] = field(default_factory=list)
 
     def all_texts(self) -> List[str]:
         out = [e.clean_label for e in self.elements if e.clean_label]
         out.extend(o.clean_text for o in self.ocr if o.clean_text)
+        out.extend(strip_bidi(t) for t in self.toasts if strip_bidi(t))
         return out
 
     def contains_any(self, needles: Tuple[str, ...]) -> bool:
-        hay_lower = strip_bidi(self.raw_text).lower()
+        texts = self.all_texts()
+        if not texts:
+            return False
+        hay_lower = "\n".join(texts).lower()
         return any(n.lower() in hay_lower for n in needles)
 
     def find_element(
@@ -124,14 +131,16 @@ def parse_screen(text: str) -> ParsedScreen:
     for line in text.splitlines():
         m_el = ELEMENT_RE.match(line)
         if m_el:
+            has_coords = m_el.group(4) is not None and m_el.group(5) is not None
             screen.elements.append(
                 UIElement(
                     ref=int(m_el.group(1)),
                     role=m_el.group(2),
                     label=m_el.group(3) or "",
-                    x=int(m_el.group(4)),
-                    y=int(m_el.group(5)),
+                    x=int(m_el.group(4)) if has_coords else 0,
+                    y=int(m_el.group(5)) if has_coords else 0,
                     state=(m_el.group(6) or "").strip(),
+                    has_coords=has_coords,
                 )
             )
             continue
@@ -144,6 +153,10 @@ def parse_screen(text: str) -> ParsedScreen:
                     y=int(m_ocr.group(3)),
                 )
             )
+            continue
+        m_toast = TOAST_RE.match(line)
+        if m_toast:
+            screen.toasts.append(m_toast.group(1))
     return screen
 
 

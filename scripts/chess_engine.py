@@ -17,6 +17,7 @@ Provides:
 from __future__ import annotations
 
 import argparse
+from collections import deque
 import json
 import os
 import shutil
@@ -38,6 +39,121 @@ REF_BOARD_Y0 = 832.0
 REF_Y0_RATIO = REF_BOARD_Y0 / REF_SCREEN_H  # ~0.328594
 
 DEFAULT_STATE_FILE = Path.home() / ".cache" / "duolingo-chess" / "game_state.json"
+DEFAULT_TEMPLATES_FILE = Path.home() / ".cache" / "duolingo-chess" / "piece_templates.json"
+
+# Built-in 16x16 normalized foreground silhouette templates for Duolingo Chess pieces
+# (p, b, r, q, k derived directly from Duolingo iOS sprites; n refined further when
+# `learn_piece_templates_from_startpos` runs on any standard starting board).
+DEFAULT_PIECE_TEMPLATE_STRINGS: Dict[str, Tuple[str, ...]] = {
+    "p": (
+        "................",
+        "................",
+        ".......##.......",
+        ".....######.....",
+        ".....######.....",
+        ".....######.....",
+        ".....######.....",
+        "......####......",
+        ".....######.....",
+        "....#######.....",
+        "....########....",
+        "...##########...",
+        "...#########....",
+        "....########....",
+        ".....######.....",
+        ".......##.......",
+    ),
+    "n": (
+        "................",
+        ".....###........",
+        "....#######.....",
+        "...#########....",
+        "..###########...",
+        "..###########...",
+        "..###########...",
+        "..######.####...",
+        "......#######...",
+        ".....########...",
+        "....#########...",
+        "...##########...",
+        "...##########...",
+        "....########....",
+        ".....######.....",
+        ".......##.......",
+    ),
+    "b": (
+        "................",
+        ".......##.......",
+        ".......##.......",
+        "......####......",
+        ".....######.....",
+        "....#######.....",
+        "...##########...",
+        "...##########...",
+        "...##########...",
+        "...##########...",
+        "...##########...",
+        "....########....",
+        "....########....",
+        ".....######.....",
+        ".....######.....",
+        ".......##.......",
+    ),
+    "r": (
+        "................",
+        "......####......",
+        "...##########...",
+        "...##########...",
+        "...##########...",
+        "..###########...",
+        "..###########...",
+        "...##########...",
+        "...##########...",
+        "....########....",
+        "....########....",
+        "...#########....",
+        "...#########....",
+        "....########....",
+        ".....######.....",
+        ".......##.......",
+    ),
+    "q": (
+        "................",
+        "....#.###.##....",
+        "...##########...",
+        "..############..",
+        ".##############.",
+        "..############..",
+        "...##########...",
+        "....########....",
+        "....########....",
+        "....#######.....",
+        ".....######.....",
+        "....#######.....",
+        "....########....",
+        "....#######.....",
+        ".....######.....",
+        ".......##.......",
+    ),
+    "k": (
+        ".......##.......",
+        "......####......",
+        "....########....",
+        "..############..",
+        ".##############.",
+        ".##############.",
+        ".##############.",
+        ".##############.",
+        "..############..",
+        "...##########...",
+        "....########....",
+        "....#######.....",
+        "....########....",
+        "....#######.....",
+        ".....######.....",
+        ".......##.......",
+    ),
+}
 
 COMMON_WHITE_FIRST_MOVES = (
     "e2e4",
@@ -141,14 +257,14 @@ class BoardGeometry:
     def promotion_choice_screen_xy(
         self, to_sq: str, promo_piece: str, my_color: str = "w"
     ) -> Tuple[int, int]:
-        """Return screen coordinates for Duolingo's vertical promotion selector.
+        """Return screen coordinates for Duolingo's horizontal pawn-promotion popover.
 
-        When promoting on rank 8 (as White) or rank 1 (as Black), Duolingo opens
-        a 4-square vertical picker anchored on the destination file starting at
-        the promotion square and extending inward: Q (0), R (1), B (2), N (3).
+        Verified on Duolingo iOS: promoting on the top edge (rank 8 as White, rank 1 as Black)
+        opens a horizontal rounded popover card directly below the promotion square titled
+        "兵升变" / "Promote" with four icons left-to-right: Q, R, B, N.
         """
-        promo_order = {"q": 0, "r": 1, "b": 2, "n": 3}
-        idx = promo_order.get(promo_piece.lower(), 0)
+        promo_offsets = {"q": -1.41, "r": -0.47, "b": 0.47, "n": 1.41}
+        x_off = promo_offsets.get(promo_piece.lower(), -1.41)
         f = ord(to_sq[0]) - ord("a")
         r = int(to_sq[1]) - 1
         if my_color == "w":
@@ -157,11 +273,17 @@ class BoardGeometry:
         else:
             col = 7 - f
             base_row = r
-        # Extend inward from top edge (row 0 -> +idx) or bottom edge (row 7 -> -idx).
-        row = base_row + idx if base_row <= 3 else base_row - idx
-        row = max(0, min(7, row))
-        ix = self.x0 + (col + 0.5) * self.sq
-        iy = self.y0 + (row + 0.5) * self.sq
+        sq_cx = self.x0 + (col + 0.5) * self.sq
+        # Clamp card center horizontally so the ~4.5-square popover stays within screen bounds
+        min_cx = self.x0 + 2.45 * self.sq
+        max_cx = self.x0 + self.board_size - 2.45 * self.sq
+        card_cx = max(min_cx, min(max_cx, sq_cx))
+        ix = card_cx + x_off * self.sq
+        # Popover opens below rank 8/1 (top edge, ~2.5 squares below y0) or above bottom edge
+        if base_row <= 3:
+            iy = self.y0 + 2.50 * self.sq
+        else:
+            iy = self.y0 + (7 - 2.50) * self.sq
         return int(round(ix * self.scale_x)), int(round(iy * self.scale_y))
 
     def to_dict(self) -> Dict[str, object]:
@@ -221,6 +343,14 @@ def _rgb_dist(a: Tuple[float, float, float], b: Tuple[float, float, float]) -> f
     return abs(a[0] - b[0]) + abs(a[1] - b[1]) + abs(a[2] - b[2])
 
 
+def _median_rgb(cols: Sequence[Tuple[float, float, float]]) -> Tuple[float, float, float]:
+    return (
+        statistics.median(c[0] for c in cols),
+        statistics.median(c[1] for c in cols),
+        statistics.median(c[2] for c in cols),
+    )
+
+
 def _score_board_candidate(
     pix, w: int, h: int, x0: float, y0: float, board_size: float
 ) -> float:
@@ -229,10 +359,13 @@ def _score_board_candidate(
     Samples corner points inside each of the 64 squares (avoiding piece icons in
     the center) and rewards:
       1. High color separation between even and odd parity squares.
-      2. Tight color consistency within even squares and within odd squares
+      2. Per-row checkerboard alternation across ALL 8 rows (rejects shifted
+         candidates where a top/bottom row hangs off into uniform background,
+         even on low-contrast light-mode puzzle boards).
+      3. Tight color consistency within even squares and within odd squares
          (robustly trimming outlier highlighted squares).
-      3. Strong contrast right across the top (y0) and bottom (y0 + board_size)
-         board borders so the band doesn't drift by +/- 1 square.
+      4. Corner-sampled top/bottom border verification and dual-parity outside
+         shift rejection.
     """
     sq = board_size / 8.0
     if y0 < 8 or y0 + board_size >= h - 8 or sq < 20:
@@ -240,7 +373,9 @@ def _score_board_candidate(
 
     even_cols: List[Tuple[float, float, float]] = []
     odd_cols: List[Tuple[float, float, float]] = []
-    # Sample top-left and bottom-right inner corners (at ~14% inside each square)
+    row_even: List[List[Tuple[float, float, float]]] = [[] for _ in range(8)]
+    row_odd: List[List[Tuple[float, float, float]]] = [[] for _ in range(8)]
+    # Sample 4 inner corners (~14% inside each square) to avoid centered pieces
     off = max(2, int(round(sq * 0.36)))
 
     for row in range(8):
@@ -252,71 +387,101 @@ def _score_board_candidate(
                 px = min(w - 1, max(0, int(round(cx + dx))))
                 py = min(h - 1, max(0, int(round(cy + dy))))
                 samples.append(pix[px, py])
-            med = (
-                statistics.median(s[0] for s in samples),
-                statistics.median(s[1] for s in samples),
-                statistics.median(s[2] for s in samples),
-            )
+            med = _median_rgb(samples)
             if (row + col) % 2 == 0:
                 even_cols.append(med)
+                row_even[row].append(med)
             else:
                 odd_cols.append(med)
+                row_odd[row].append(med)
 
-    even_med = (
-        statistics.median(c[0] for c in even_cols),
-        statistics.median(c[1] for c in even_cols),
-        statistics.median(c[2] for c in even_cols),
-    )
-    odd_med = (
-        statistics.median(c[0] for c in odd_cols),
-        statistics.median(c[1] for c in odd_cols),
-        statistics.median(c[2] for c in odd_cols),
-    )
+    even_med = _median_rgb(even_cols)
+    odd_med = _median_rgb(odd_cols)
     sep = _rgb_dist(even_med, odd_med)
     if sep < 18.0:
         return -1e6
+
+    # Every single row 0..7 must actually exhibit alternating checkerboard parity.
+    row_err = 0.0
+    bad_rows = 0
+    for row in range(8):
+        re_med = _median_rgb(row_even[row])
+        ro_med = _median_rgb(row_odd[row])
+        err = _rgb_dist(re_med, even_med) + _rgb_dist(ro_med, odd_med)
+        row_err += err
+        if _rgb_dist(re_med, ro_med) < sep * 0.55 or err > sep * 0.85:
+            bad_rows += 1
+    if bad_rows > 0:
+        return -1e5 - bad_rows * 1000.0
 
     # Trimmed within-parity dispersion (ignore up to 4 highlighted squares per parity)
     even_d = sorted(_rgb_dist(c, even_med) for c in even_cols)[:28]
     odd_d = sorted(_rgb_dist(c, odd_med) for c in odd_cols)[:28]
     within = (sum(even_d) + sum(odd_d)) / float(len(even_d) + len(odd_d))
 
-    # Border verification: pixels just INSIDE top/bottom rows should match
-    # expected parity color, whereas pixels just OUTSIDE should break parity.
+    # Corner-sampled top/bottom border verification (avoids pieces centered in rank 8/1)
     margin_in = max(2, int(round(sq * 0.08)))
-    margin_out = max(3, int(round(sq * 0.10)))
+    margin_out = max(3, int(round(sq * 0.12)))
     top_in_err = 0.0
     bot_in_err = 0.0
-    top_out_match = 0.0
-    bot_out_match = 0.0
+    top_out_even: List[Tuple[float, float, float]] = []
+    top_out_odd: List[Tuple[float, float, float]] = []
+    bot_out_even: List[Tuple[float, float, float]] = []
+    bot_out_odd: List[Tuple[float, float, float]] = []
+    y_ti = min(h - 1, max(0, int(round(y0 + margin_in))))
+    y_bi = min(h - 1, max(0, int(round(y0 + board_size - margin_in))))
+    y_to = min(h - 1, max(0, int(round(y0 - margin_out))))
+    y_bo = min(h - 1, max(0, int(round(y0 + board_size + margin_out))))
+
     for col in range(8):
-        cx = min(w - 1, max(0, int(round(x0 + (col + 0.5) * sq))))
+        cx = x0 + (col + 0.5) * sq
+        xl = min(w - 1, max(0, int(round(cx - off))))
+        xr = min(w - 1, max(0, int(round(cx + off))))
         exp_top = even_med if (0 + col) % 2 == 0 else odd_med
         exp_bot = even_med if (7 + col) % 2 == 0 else odd_med
 
-        p_top_in = pix[cx, min(h - 1, max(0, int(round(y0 + margin_in))))]
-        p_bot_in = pix[cx, min(h - 1, max(0, int(round(y0 + board_size - margin_in))))]
-        p_top_out = pix[cx, min(h - 1, max(0, int(round(y0 - margin_out))))]
-        p_bot_out = pix[cx, min(h - 1, max(0, int(round(y0 + board_size + margin_out))))]
+        top_in_err += min(_rgb_dist(pix[xl, y_ti], exp_top), _rgb_dist(pix[xr, y_ti], exp_top))
+        bot_in_err += min(_rgb_dist(pix[xl, y_bi], exp_bot), _rgb_dist(pix[xr, y_bi], exp_bot))
 
-        top_in_err += _rgb_dist(p_top_in, exp_top)
-        bot_in_err += _rgb_dist(p_bot_in, exp_bot)
-        # Penalize if outside row still looks like a shifted checkerboard row!
-        exp_above = even_med if (1 + col) % 2 == 0 else odd_med
-        exp_below = even_med if (6 + col) % 2 == 0 else odd_med
-        if _rgb_dist(p_top_out, exp_above) < 25.0:
-            top_out_match += 1.0
-        if _rgb_dist(p_bot_out, exp_below) < 25.0:
-            bot_out_match += 1.0
+        p_to = _median_rgb((pix[xl, y_to], pix[xr, y_to]))
+        p_bo = _median_rgb((pix[xl, y_bo], pix[xr, y_bo]))
+        if (1 + col) % 2 == 0:
+            top_out_even.append(p_to)
+        else:
+            top_out_odd.append(p_to)
+        if (6 + col) % 2 == 0:
+            bot_out_even.append(p_bo)
+        else:
+            bot_out_odd.append(p_bo)
 
     border_in_avg = (top_in_err + bot_in_err) / 16.0
-    # Reject shifted board candidates where outside rows continue the checkerboard
-    shift_penalty = (top_out_match + bot_out_match) * 35.0
+    # Reject shifted candidates only when the outside strip ALSO alternates between
+    # BOTH parities (uniform light/dark page background matches at most one parity).
+    shift_penalty = 0.0
+    out_thresh = min(25.0, sep * 0.45)
+    if (
+        _rgb_dist(_median_rgb(top_out_even), even_med) < out_thresh
+        and _rgb_dist(_median_rgb(top_out_odd), odd_med) < out_thresh
+    ):
+        shift_penalty += 150.0
+    if (
+        _rgb_dist(_median_rgb(bot_out_even), even_med) < out_thresh
+        and _rgb_dist(_median_rgb(bot_out_odd), odd_med) < out_thresh
+    ):
+        shift_penalty += 150.0
+
     # Mild prior near Duolingo's typical vertical placement (~33% of height)
     expected_y0 = h * REF_Y0_RATIO
     prior_penalty = abs(y0 - expected_y0) / float(h) * 10.0
 
-    return sep * 1.4 - within * 2.5 - border_in_avg * 0.8 - shift_penalty - prior_penalty
+    return (
+        sep * 1.4
+        - within * 2.5
+        - (row_err / 8.0) * 1.0
+        - border_in_avg * 0.8
+        - shift_penalty
+        - prior_penalty
+    )
 
 
 def calibrate_board(
@@ -338,9 +503,9 @@ def calibrate_board(
     board_size = float(w)
     x0 = 0.0
 
-    # Coarse scan over portrait board zone [16%..46% of height]
-    y_min = max(12, int(h * 0.16))
-    y_max = min(h - int(board_size) - 12, int(h * 0.46))
+    # Coarse scan over portrait board zone [14%..48% of height] (covers both match & puzzle)
+    y_min = max(12, int(h * 0.14))
+    y_max = min(h - int(board_size) - 12, int(h * 0.48))
     if y_max <= y_min:
         return BoardGeometry.default_for(w, h, sw, sh)
 
@@ -391,12 +556,18 @@ def _refine_top_edge(pix, w: int, h: int, x0: float, approx_y0: int, sq: float) 
     search_r = max(4, int(round(sq * 0.12)))
     best_y = approx_y0
     best_grad = -1.0
-    xs = [min(w - 1, max(0, int(round(x0 + (c + 0.5) * sq)))) for c in range(8)]
+    # Sample square corners (not centers) so tall pieces in rank 8/1 do not skew edge gradient
+    off = max(2, int(round(sq * 0.36)))
+    xs: List[int] = []
+    for c in range(8):
+        cx = x0 + (c + 0.5) * sq
+        xs.append(min(w - 1, max(0, int(round(cx - off)))))
+        xs.append(min(w - 1, max(0, int(round(cx + off)))))
     for y in range(max(2, approx_y0 - search_r), min(h - 3, approx_y0 + search_r) + 1):
         grad = 0.0
-        for cx in xs:
-            above = pix[cx, y - 2]
-            below = pix[cx, y + 2]
+        for px in xs:
+            above = pix[px, y - 2]
+            below = pix[px, y + 2]
             grad += _rgb_dist(above, below)
         if grad > best_grad:
             best_grad = grad
@@ -542,6 +713,435 @@ def detect_my_color(
     return color, (bottom_w, bottom_b, top_w, top_b), geom
 
 
+# ---------------------------------------------------------------------------
+# Piece-type silhouette classification & arbitrary-position FEN recognition
+# ---------------------------------------------------------------------------
+
+def _template_strings_to_vec(rows: Sequence[str]) -> List[float]:
+    return [1.0 if ch == "#" else 0.0 for row in rows for ch in row]
+
+
+def default_piece_templates() -> Dict[str, List[float]]:
+    return {pt: _template_strings_to_vec(rows) for pt, rows in DEFAULT_PIECE_TEMPLATE_STRINGS.items()}
+
+
+def load_piece_templates(path: Optional[Path] = None) -> Dict[str, List[float]]:
+    """Load cached user-calibrated 16x16 templates merged over built-in defaults."""
+    templates = default_piece_templates()
+    target = path or DEFAULT_TEMPLATES_FILE
+    if target.is_file():
+        try:
+            data = json.loads(target.read_text(encoding="utf-8"))
+            raw = data.get("templates", data) if isinstance(data, dict) else {}
+            if isinstance(raw, dict):
+                for pt in ("p", "n", "b", "r", "q", "k"):
+                    vec = raw.get(pt)
+                    if isinstance(vec, list) and len(vec) == 256:
+                        templates[pt] = [float(v) for v in vec]
+        except Exception:
+            pass
+    return templates
+
+
+def save_piece_templates(
+    templates: Dict[str, Sequence[float]], path: Optional[Path] = None
+) -> Path:
+    target = path or DEFAULT_TEMPLATES_FILE
+    target.parent.mkdir(parents=True, exist_ok=True)
+    payload = {
+        "grid_size": 16,
+        "templates": {
+            pt: [round(float(v), 4) for v in templates[pt]]
+            for pt in ("p", "n", "b", "r", "q", "k")
+            if pt in templates and len(templates[pt]) == 256
+        },
+    }
+    target.write_text(json.dumps(payload, indent=2), encoding="utf-8")
+    return target
+
+
+def extract_piece_silhouette(
+    image: Image.Image,
+    geometry: BoardGeometry,
+    row: int,
+    col: int,
+    grid_size: int = 16,
+) -> List[float]:
+    """Extract a resolution- & theme-invariant 16x16 foreground mask for one square.
+
+    Uses per-square corner background estimation and exterior-border BFS flood-fill
+    so hollow white piece outlines become solid silhouettes while concave features
+    (rook battlements, queen crown, bishop diagonal notch, knight throat) remain crisp.
+    """
+    im = image.convert("RGB") if image.mode != "RGB" else image
+    pix = im.load()
+    w, h = im.size
+    sq = geometry.sq
+    cx = geometry.x0 + (col + 0.5) * sq
+    cy = geometry.y0 + (row + 0.5) * sq
+
+    c_off = sq * 0.43
+    corners = []
+    for dx in (-c_off, c_off):
+        for dy in (-c_off, c_off):
+            px = min(w - 1, max(0, int(round(cx + dx))))
+            py = min(h - 1, max(0, int(round(cy + dy))))
+            corners.append(pix[px, py])
+    bg = _median_rgb(corners)
+
+    sample_n = grid_size * 3  # 48x48 oversampled grid -> 3x3 average per cell
+    edge = [[0] * sample_n for _ in range(sample_n)]
+    thresh = 24.0
+    for iy in range(sample_n):
+        py = min(h - 1, max(0, int(round(cy + (-0.46 + 0.92 * iy / (sample_n - 1)) * sq))))
+        for ix in range(sample_n):
+            px = min(w - 1, max(0, int(round(cx + (-0.46 + 0.92 * ix / (sample_n - 1)) * sq))))
+            r, g, b = pix[px, py]
+            if abs(r - bg[0]) + abs(g - bg[1]) + abs(b - bg[2]) > thresh:
+                edge[iy][ix] = 1
+
+    ext = [[False] * sample_n for _ in range(sample_n)]
+    q: deque[Tuple[int, int]] = deque()
+    for i in range(sample_n):
+        for r0, c0 in ((0, i), (sample_n - 1, i), (i, 0), (i, sample_n - 1)):
+            if edge[r0][c0] == 0 and not ext[r0][c0]:
+                ext[r0][c0] = True
+                q.append((r0, c0))
+    while q:
+        r0, c0 = q.popleft()
+        for dr, dc in ((-1, 0), (1, 0), (0, -1), (0, 1)):
+            nr, nc = r0 + dr, c0 + dc
+            if 0 <= nr < sample_n and 0 <= nc < sample_n and not ext[nr][nc] and edge[nr][nc] == 0:
+                ext[nr][nc] = True
+                q.append((nr, nc))
+
+    fg = [[0 if ext[iy][ix] else 1 for ix in range(sample_n)] for iy in range(sample_n)]
+    out: List[float] = []
+    block = sample_n // grid_size
+    denom = float(block * block)
+    for gy in range(grid_size):
+        for gx in range(grid_size):
+            cnt = 0
+            for dy in range(block):
+                row_fg = fg[gy * block + dy]
+                for dx in range(block):
+                    cnt += row_fg[gx * block + dx]
+            out.append(cnt / denom)
+    return out
+
+
+def _soft_iou(a: Sequence[float], b: Sequence[float]) -> float:
+    inter = 0.0
+    union = 0.0
+    for x, y in zip(a, b):
+        inter += x if x < y else y
+        union += x if x > y else y
+    return inter / union if union > 1e-6 else 0.0
+
+
+def learn_piece_templates_from_startpos(
+    image_or_path: Image.Image | str | Path,
+    geometry: Optional[BoardGeometry] = None,
+    my_color: Optional[str] = None,
+    save_path: Optional[Path] = DEFAULT_TEMPLATES_FILE,
+) -> Dict[str, List[float]]:
+    """Learn exact 16x16 piece templates from a standard starting-position board."""
+    im = (
+        image_or_path.convert("RGB")
+        if isinstance(image_or_path, Image.Image)
+        else Image.open(image_or_path).convert("RGB")
+    )
+    geom = geometry or calibrate_board(im)
+    color = my_color
+    if color is None:
+        color, _, geom = detect_my_color(im, geom)
+
+    start_map = {
+        "a1": "r", "b1": "n", "c1": "b", "d1": "q", "e1": "k", "f1": "b", "g1": "n", "h1": "r",
+        "a8": "r", "b8": "n", "c8": "b", "d8": "q", "e8": "k", "f8": "b", "g8": "n", "h8": "r",
+        "a2": "p", "c2": "p", "e2": "p", "h2": "p",
+        "a7": "p", "c7": "p", "e7": "p", "h7": "p",
+    }
+    grouped: Dict[str, List[List[float]]] = {pt: [] for pt in ("p", "n", "b", "r", "q", "k")}
+    for sq_name, pt in start_map.items():
+        f = ord(sq_name[0]) - ord("a")
+        r = int(sq_name[1]) - 1
+        if color == "w":
+            col, row = f, 7 - r
+        else:
+            col, row = 7 - f, r
+        grouped[pt].append(extract_piece_silhouette(im, geom, row, col))
+
+    templates: Dict[str, List[float]] = {}
+    for pt, vecs in grouped.items():
+        templates[pt] = [sum(v[i] for v in vecs) / float(len(vecs)) for i in range(256)]
+
+    # Reject degenerate/identical templates (e.g. uniform blobs) before overwriting cache
+    pts = ("p", "n", "b", "r", "q", "k")
+    max_cross_iou = max(
+        _soft_iou(templates[pts[i]], templates[pts[j]])
+        for i in range(len(pts))
+        for j in range(i + 1, len(pts))
+    )
+    if save_path is not None and max_cross_iou < 0.94:
+        save_piece_templates(templates, save_path)
+    return templates
+
+
+def is_king_in_check(board_pieces: Dict[str, str], king_color: str) -> bool:
+    """Return True if the king of `king_color` ('w' or 'b') is attacked."""
+    king_ch = "K" if king_color == "w" else "k"
+    king_sq = None
+    for sq_name, ch in board_pieces.items():
+        if ch == king_ch:
+            king_sq = sq_name
+            break
+    if king_sq is None:
+        return True
+
+    kf = ord(king_sq[0]) - ord("a")
+    kr = int(king_sq[1]) - 1
+    opp_is_white = king_color == "b"
+
+    def piece_at(f: int, r: int) -> str:
+        if 0 <= f < 8 and 0 <= r < 8:
+            return board_pieces.get(chr(ord("a") + f) + str(r + 1), ".")
+        return ""
+
+    # Enemy pawns
+    pawn_ch = "P" if opp_is_white else "p"
+    pawn_dr = -1 if opp_is_white else 1
+    for df in (-1, 1):
+        if piece_at(kf + df, kr + pawn_dr) == pawn_ch:
+            return True
+
+    # Enemy knights
+    knight_ch = "N" if opp_is_white else "n"
+    for df, dr in ((-2, -1), (-2, 1), (-1, -2), (-1, 2), (1, -2), (1, 2), (2, -1), (2, 1)):
+        if piece_at(kf + df, kr + dr) == knight_ch:
+            return True
+
+    # Enemy king
+    opp_king_ch = "K" if opp_is_white else "k"
+    for df in (-1, 0, 1):
+        for dr in (-1, 0, 1):
+            if (df or dr) and piece_at(kf + df, kr + dr) == opp_king_ch:
+                return True
+
+    # Sliding pieces: rook/queen on orthogonal rays, bishop/queen on diagonal rays
+    rook_q = ("R", "Q") if opp_is_white else ("r", "q")
+    bishop_q = ("B", "Q") if opp_is_white else ("b", "q")
+    for dirs, attackers in (
+        (((1, 0), (-1, 0), (0, 1), (0, -1)), rook_q),
+        (((1, 1), (1, -1), (-1, 1), (-1, -1)), bishop_q),
+    ):
+        for df, dr in dirs:
+            f, r = kf + df, kr + dr
+            while 0 <= f < 8 and 0 <= r < 8:
+                ch = piece_at(f, r)
+                if ch != ".":
+                    if ch in attackers:
+                        return True
+                    break
+                f += df
+                r += dr
+    return False
+
+
+def infer_castling_rights(board_pieces: Dict[str, str]) -> str:
+    """Infer plausible castling rights from kings/rooks sitting on home squares."""
+    rights = ""
+    if board_pieces.get("e1") == "K":
+        if board_pieces.get("h1") == "R":
+            rights += "K"
+        if board_pieces.get("a1") == "R":
+            rights += "Q"
+    if board_pieces.get("e8") == "k":
+        if board_pieces.get("h8") == "r":
+            rights += "k"
+        if board_pieces.get("a8") == "r":
+            rights += "q"
+    return rights or "-"
+
+
+def board_pieces_to_fen(
+    board_pieces: Dict[str, str],
+    side_to_move: str = "w",
+    castling: Optional[str] = None,
+) -> str:
+    """Serialize a 64-square piece dict ('P','n','.',...) into a standard FEN string."""
+    rank_strs: List[str] = []
+    for r in range(8, 0, -1):
+        empty = 0
+        parts: List[str] = []
+        for f in "abcdefgh":
+            ch = board_pieces.get(f + str(r), ".")
+            if ch == ".":
+                empty += 1
+            else:
+                if empty:
+                    parts.append(str(empty))
+                    empty = 0
+                parts.append(ch)
+        if empty:
+            parts.append(str(empty))
+        rank_strs.append("".join(parts))
+    c_str = castling if castling is not None else infer_castling_rights(board_pieces)
+    return f"{'/'.join(rank_strs)} {side_to_move} {c_str} - 0 1"
+
+
+@dataclass
+class BoardRecognitionResult:
+    fen: str
+    color: str
+    geometry: BoardGeometry
+    pieces: Dict[str, str]
+    min_confidence: float
+    avg_confidence: float
+    is_valid: bool
+    details: str = ""
+
+
+def _assign_pieces_for_orientation(
+    screen_occ: Dict[Tuple[int, int], str],
+    screen_scores: Dict[Tuple[int, int], Dict[str, float]],
+    my_color: str,
+) -> Tuple[Dict[str, str], float, float, bool, str]:
+    """Assign exact piece types with global chess constraints for one orientation."""
+    pieces: Dict[str, str] = {f + str(r): "." for f in "abcdefgh" for r in range(1, 9)}
+    sq_scores: Dict[str, Dict[str, float]] = {}
+    by_color: Dict[str, List[str]] = {"w": [], "b": []}
+
+    for (row, col), side in screen_occ.items():
+        if side == ".":
+            continue
+        sq_name = colrow_to_sq(col, row, my_color)
+        by_color[side].append(sq_name)
+        sq_scores[sq_name] = dict(screen_scores[(row, col)])
+
+    if not by_color["w"] or not by_color["b"]:
+        return pieces, 0.0, 0.0, False, "missing pieces for one side"
+
+    confidences: List[float] = []
+    for side in ("w", "b"):
+        sqs = by_color[side]
+        # Exactly one king per side: choose the square with highest margin for 'k'
+        # over its best non-king alternative (strongly prefers real king silhouettes).
+        best_king_sq = max(
+            sqs,
+            key=lambda s: sq_scores[s]["k"]
+            - max(sq_scores[s][pt] for pt in ("p", "n", "b", "r", "q")),
+        )
+        pieces[best_king_sq] = "K" if side == "w" else "k"
+        confidences.append(sq_scores[best_king_sq]["k"])
+
+        for s in sqs:
+            if s == best_king_sq:
+                continue
+            rank = int(s[1])
+            allowed = ("n", "b", "r", "q") if rank in (1, 8) else ("p", "n", "b", "r", "q")
+            best_pt = max(allowed, key=lambda pt: sq_scores[s][pt])
+            pieces[s] = best_pt.upper() if side == "w" else best_pt
+            confidences.append(sq_scores[s][best_pt])
+
+    opp_color = "b" if my_color == "w" else "w"
+    opp_in_check = is_king_in_check(pieces, opp_color)
+    min_conf = min(confidences) if confidences else 0.0
+    avg_conf = sum(confidences) / float(len(confidences)) if confidences else 0.0
+    if opp_in_check:
+        return pieces, min_conf, avg_conf, False, f"non-moving king ({opp_color}) already in check"
+    return pieces, min_conf, avg_conf, True, ""
+
+
+def recognize_board_fen(
+    image_or_path: Image.Image | str | Path,
+    *,
+    geometry: Optional[BoardGeometry] = None,
+    my_color: Optional[str] = None,
+    engine: Optional["StockfishEngine"] = None,
+    templates: Optional[Dict[str, Sequence[float]]] = None,
+    screen_w: Optional[int] = None,
+    screen_h: Optional[int] = None,
+    y0_override: Optional[float] = None,
+) -> BoardRecognitionResult:
+    """Recognize an arbitrary chess position (FEN) and player orientation from a screenshot."""
+    im = (
+        image_or_path.convert("RGB")
+        if isinstance(image_or_path, Image.Image)
+        else Image.open(image_or_path).convert("RGB")
+    )
+    geom = geometry or calibrate_board(
+        im, screen_w=screen_w, screen_h=screen_h, y0_override=y0_override
+    )
+    occ_w, _, geom = classify_board_image(im, "w", geom)
+    tmpl = templates if templates is not None else load_piece_templates()
+
+    screen_occ: Dict[Tuple[int, int], str] = {}
+    screen_scores: Dict[Tuple[int, int], Dict[str, float]] = {}
+    w_rows: List[int] = []
+    b_rows: List[int] = []
+
+    for row in range(8):
+        for col in range(8):
+            sq_w = colrow_to_sq(col, row, "w")
+            side = occ_w[sq_w]
+            screen_occ[(row, col)] = side
+            if side != ".":
+                vec = extract_piece_silhouette(im, geom, row, col)
+                screen_scores[(row, col)] = {
+                    pt: _soft_iou(vec, tmpl[pt]) for pt in ("p", "n", "b", "r", "q", "k")
+                }
+                if side == "w":
+                    w_rows.append(row)
+                else:
+                    b_rows.append(row)
+
+    orientations = (my_color,) if my_color in ("w", "b") else ("w", "b")
+    candidates: List[Tuple[float, BoardRecognitionResult]] = []
+
+    # Vertical center-of-mass bias: player's pieces tend to sit closer to bottom (row 7)
+    w_avg_row = sum(w_rows) / float(len(w_rows)) if w_rows else 3.5
+    b_avg_row = sum(b_rows) / float(len(b_rows)) if b_rows else 3.5
+    bottom_bias_w = w_avg_row - b_avg_row  # positive => white sits lower on screen
+
+    for orient in orientations:
+        pieces, min_c, avg_c, valid, detail = _assign_pieces_for_orientation(
+            screen_occ, screen_scores, orient
+        )
+        fen = board_pieces_to_fen(pieces, side_to_move=orient)
+        if valid and engine is not None:
+            try:
+                _, legal = engine.get_fen_and_legal([], start_fen=fen)
+                if not legal:
+                    valid = False
+                    detail = "no legal moves for side to move"
+            except Exception as exc:
+                valid = False
+                detail = f"stockfish validation failed: {exc}"
+
+        bias = bottom_bias_w if orient == "w" else -bottom_bias_w
+        # Prefer valid orientation overwhelmingly; tie-break by bottom center-of-mass & confidence
+        rank_score = (100.0 if valid else 0.0) + bias * 2.0 + avg_c * 5.0
+        candidates.append(
+            (
+                rank_score,
+                BoardRecognitionResult(
+                    fen=fen,
+                    color=orient,
+                    geometry=geom,
+                    pieces=pieces,
+                    min_confidence=min_c,
+                    avg_confidence=avg_c,
+                    is_valid=valid,
+                    details=detail,
+                ),
+            )
+        )
+
+    candidates.sort(key=lambda item: item[0], reverse=True)
+    return candidates[0][1]
+
+
 @dataclass(frozen=True)
 class MoveAnalysis:
     bestmove: Optional[str]
@@ -638,14 +1238,17 @@ class StockfishEngine:
             self._read_until("readyok")
 
     @staticmethod
-    def _pos_cmd(moves: Sequence[str]) -> str:
-        return "position startpos" + (f" moves {' '.join(moves)}" if moves else "")
+    def _pos_cmd(moves: Sequence[str], start_fen: Optional[str] = None) -> str:
+        base = f"position fen {start_fen}" if start_fen else "position startpos"
+        return base + (f" moves {' '.join(moves)}" if moves else "")
 
-    def get_fen_and_legal(self, moves: Sequence[str]) -> Tuple[str, List[str]]:
+    def get_fen_and_legal(
+        self, moves: Sequence[str], start_fen: Optional[str] = None
+    ) -> Tuple[str, List[str]]:
         self.stop_ponder()
         with self._lock:
             self._ensure_alive()
-            self._send(self._pos_cmd(moves))
+            self._send(self._pos_cmd(moves, start_fen=start_fen))
             self._send("d")
             self._send("go perft 1")
             self._send("isready")
@@ -663,25 +1266,33 @@ class StockfishEngine:
         return fen, legal
 
     def get_fens_after_moves(
-        self, base_moves: Sequence[str], candidate_moves: Sequence[str]
+        self,
+        base_moves: Sequence[str],
+        candidate_moves: Sequence[str],
+        start_fen: Optional[str] = None,
     ) -> List[str]:
         if not candidate_moves:
             return []
         self.stop_ponder()
-        prefix = self._pos_cmd(base_moves)
+        prefix = self._pos_cmd(base_moves, start_fen=start_fen)
         with self._lock:
             self._ensure_alive()
             for m in candidate_moves:
-                cmd = f"{prefix} {m}" if base_moves else f"position startpos moves {m}"
+                cmd = f"{prefix} {m}" if base_moves else f"{prefix} moves {m}"
                 self._send(cmd)
                 self._send("d")
             self._send("isready")
             lines = self._read_until("readyok")
         return [line[5:].strip() for line in lines if line.startswith("Fen: ")]
 
-    def _search_locked(self, moves: Sequence[str], movetime_ms: int) -> MoveAnalysis:
+    def _search_locked(
+        self,
+        moves: Sequence[str],
+        movetime_ms: int,
+        start_fen: Optional[str] = None,
+    ) -> MoveAnalysis:
         self._ensure_alive()
-        self._send(self._pos_cmd(moves))
+        self._send(self._pos_cmd(moves, start_fen=start_fen))
         self._send(f"go movetime {max(10, int(movetime_ms))}")
         lines = self._read_until("bestmove ")
 
@@ -712,8 +1323,13 @@ class StockfishEngine:
             best = None
         return MoveAnalysis(bestmove=best, ponder=ponder, score=score, pv=pv)
 
-    def get_best_move(self, moves: Sequence[str], movetime_ms: int = 150) -> MoveAnalysis:
-        key = tuple(moves)
+    def get_best_move(
+        self,
+        moves: Sequence[str],
+        movetime_ms: int = 150,
+        start_fen: Optional[str] = None,
+    ) -> MoveAnalysis:
+        key = (start_fen or "startpos",) + tuple(moves)
         self.stop_ponder()
         with self._lock:
             cached = self._ponder_cache.pop(key, None)
@@ -725,16 +1341,21 @@ class StockfishEngine:
                     pv=cached.pv,
                     from_ponder_cache=True,
                 )
-            return self._search_locked(moves, movetime_ms)
+            return self._search_locked(moves, movetime_ms, start_fen=start_fen)
 
     def start_ponder(
-        self, moves_after_ours: Sequence[str], expected_opp_move: str, movetime_ms: int = 400
+        self,
+        moves_after_ours: Sequence[str],
+        expected_opp_move: str,
+        movetime_ms: int = 400,
+        start_fen: Optional[str] = None,
     ) -> None:
         """Precompute our response to `expected_opp_move` in a background thread."""
         if not expected_opp_move or expected_opp_move == "(none)":
             return
         self.stop_ponder()
         target_moves = tuple(moves_after_ours) + (expected_opp_move,)
+        cache_key = (start_fen or "startpos",) + target_moves
         self._ponder_cancel.clear()
 
         def _worker() -> None:
@@ -744,9 +1365,9 @@ class StockfishEngine:
                 if self._ponder_cancel.is_set():
                     return
                 try:
-                    res = self._search_locked(target_moves, movetime_ms)
+                    res = self._search_locked(target_moves, movetime_ms, start_fen=start_fen)
                     if not self._ponder_cancel.is_set() and res.bestmove:
-                        self._ponder_cache[target_moves] = res
+                        self._ponder_cache[cache_key] = res
                 except Exception:
                     pass
 
@@ -807,10 +1428,11 @@ def choose_gesture_mode(
     """Decide whether to execute a move with 'drag' or 'tap' (double-tap).
 
     Hybrid policy (from real-world iOS Duolingo testing):
-    - Retries, promotions, castling, knight jumps, and long slides (>= 2 squares)
+    - Retries, promotions, castling, and long slides (>= 2 squares for Q/R/B)
       use double-tap (`phone_batch`) to eliminate mid-drag drops.
-    - Single-square moves (Chebyshev distance == 1) and simple 2-square pawn
-      pushes from rank 2/7 use fast `drag` for speed with zero drop ambiguity.
+    - Single-square moves to the 8 adjacent squares (Chebyshev distance == 1),
+      knight jumps (1x2 / 2x1, which have no legal intermediate drop squares),
+      and initial 2-square pawn pushes from rank 2/7 use fast `drag`.
     """
     if is_retry or move_mode == "tap":
         return "tap"
@@ -825,10 +1447,13 @@ def choose_gesture_mode(
     cheb = max(df, dr)
 
     # Castling (e1g1, e1c1, e8g8, e8c8)
-    if from_piece_is_king or (uci_move in ("e1g1", "e1c1", "e8g8", "e8c8") and df == 2 and dr == 0):
+    if df == 2 and dr == 0 and (from_piece_is_king or uci_move in ("e1g1", "e1c1", "e8g8", "e8c8")):
         return "tap"
-    # Adjacent 1-square moves cannot drop on an intermediate square
+    # Adjacent 1-square moves (8 surrounding squares) cannot drop on an intermediate square
     if cheb == 1:
+        return "drag"
+    # Knight jumps (L-shape) have no legal intermediate drop squares
+    if (df, dr) in ((1, 2), (2, 1)):
         return "drag"
     # Opening 2-square pawn pushes (rank 2->4 or 7->5 on same file)
     if df == 0 and dr == 2 and r1 in (2, 7):
@@ -855,7 +1480,7 @@ class StepResult:
 
 
 class GameTracker:
-    """Stateful single-game tracker combining vision matching with StockfishEngine."""
+    """Stateful single-game (or puzzle) tracker combining vision matching with StockfishEngine."""
 
     def __init__(
         self,
@@ -864,12 +1489,14 @@ class GameTracker:
         moves: Optional[List[str]] = None,
         geometry: Optional[BoardGeometry] = None,
         move_mode: str = "hybrid",
+        start_fen: Optional[str] = None,
     ) -> None:
         self.engine = engine
         self.color = color
         self.moves: List[str] = list(moves or [])
         self.geometry = geometry
         self.move_mode = move_mode
+        self.start_fen = start_fen
         self.last_assumed_promo_idx: Optional[int] = None
 
     def _match_moves(
@@ -878,13 +1505,13 @@ class GameTracker:
         img_occ: Dict[str, str],
         img_yel: Dict[str, int],
     ) -> Tuple[int, List[Tuple[int, int, int, str, str]], str]:
-        fen, legal = self.engine.get_fen_and_legal(moves_list)
+        fen, legal = self.engine.get_fen_and_legal(moves_list, start_fen=self.start_fen)
         cur_occ = fen_to_board(fen)
         cur_mis = sum(1 for sq in cur_occ if cur_occ[sq] != img_occ[sq])
         if cur_mis == 0:
             return 0, [], fen
 
-        fens = self.engine.get_fens_after_moves(moves_list, legal)
+        fens = self.engine.get_fens_after_moves(moves_list, legal, start_fen=self.start_fen)
         candidates: List[Tuple[int, int, int, str, str]] = []
         for m, m_fen in zip(legal, fens):
             m_occ = fen_to_board(m_fen)
@@ -963,6 +1590,44 @@ class GameTracker:
             assumed_queen_promo=assumed_promo,
         )
 
+    @staticmethod
+    def _match_startpos_2ply(
+        img_occ: Dict[str, str],
+        img_yel: Dict[str, int],
+    ) -> Tuple[List[Tuple[int, int, str, str]], List[Tuple[int, str]]]:
+        """Pure-Python fast matcher for all 20 1-ply White moves and 400 2-ply (w1, b1) openings."""
+        base_occ = fen_to_board("rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1")
+        white_1st = [
+            f"{f}2{f}{r}" for f in "abcdefgh" for r in ("3", "4")
+        ] + ["b1a3", "b1c3", "g1f3", "g1h3"]
+        black_1st = [
+            f"{f}7{f}{r}" for f in "abcdefgh" for r in ("6", "5")
+        ] + ["b8a6", "b8c6", "g8f6", "g8h6"]
+
+        one_ply_exact: List[Tuple[int, str]] = []
+        two_ply_best: List[Tuple[int, int, str, str]] = []
+
+        for w1 in white_1st:
+            occ1 = dict(base_occ)
+            occ1[w1[:2]] = "."
+            occ1[w1[2:4]] = "w"
+            mis1 = sum(1 for sq in occ1 if occ1[sq] != img_occ[sq])
+            if mis1 == 0:
+                one_ply_exact.append((-img_yel.get(w1[2:4], 0), w1))
+
+            for b1 in black_1st:
+                occ2 = dict(occ1)
+                occ2[b1[:2]] = "."
+                occ2[b1[2:4]] = "b"
+                mis2 = sum(1 for sq in occ2 if occ2[sq] != img_occ[sq])
+                if mis2 <= 3:
+                    yel_score = -(img_yel.get(b1[2:4], 0) + img_yel.get(w1[2:4], 0))
+                    two_ply_best.append((mis2, yel_score, w1, b1))
+
+        one_ply_exact.sort()
+        two_ply_best.sort()
+        return two_ply_best, one_ply_exact
+
     def sync_opening(
         self,
         image_or_path: Image.Image | str | Path,
@@ -990,6 +1655,11 @@ class GameTracker:
         if my_color == "w":
             m0, _, _ = self._match_moves([], img_occ, img_yel)
             if m0 == 0:
+                if not DEFAULT_TEMPLATES_FILE.is_file():
+                    try:
+                        learn_piece_templates_from_startpos(im, geom, "w")
+                    except Exception:
+                        pass
                 self.moves = [white_premove]
                 analysis = MoveAnalysis(
                     bestmove=white_premove, ponder="e7e5", score="book", pv=white_premove
@@ -1007,6 +1677,19 @@ class GameTracker:
                 self.moves = [white_premove, opp_m] + ([analysis.bestmove] if analysis.bestmove else [])
                 return self._build_ok_result(analysis, opp_m, geom, assumed_promo=assumed)
 
+            # General opening fallback: user may have manually played any legal 1st White move
+            two_ply, one_ply = self._match_startpos_2ply(img_occ, img_yel)
+            if len(one_ply) == 1:
+                w1 = one_ply[0][1]
+                self.moves = [w1]
+                return StepResult(status="WAIT", color="w", details=f"MOVES={w1}")
+            exact_2 = [item for item in two_ply if item[0] == 0]
+            if len(exact_2) == 1:
+                _, _, w1, b1 = exact_2[0]
+                analysis = self.engine.get_best_move([w1, b1], movetime_ms)
+                self.moves = [w1, b1] + ([analysis.bestmove] if analysis.bestmove else [])
+                return self._build_ok_result(analysis, f"{w1},{b1}", geom)
+
             return StepResult(
                 status="AMBIGUOUS",
                 color="w",
@@ -1016,6 +1699,11 @@ class GameTracker:
         # We are Black
         m0, c0, _ = self._match_moves([], img_occ, img_yel)
         if m0 == 0:
+            if not DEFAULT_TEMPLATES_FILE.is_file():
+                try:
+                    learn_piece_templates_from_startpos(im, geom, "b")
+                except Exception:
+                    pass
             self.moves = []
             return StepResult(status="WAIT", color="b", details="MOVES=")
 
@@ -1025,20 +1713,37 @@ class GameTracker:
             self.moves = [opp_m] + ([analysis.bestmove] if analysis.bestmove else [])
             return self._build_ok_result(analysis, opp_m, geom, assumed_promo=assumed)
 
-        # Fallback: maybe blind Black move 1 (e7e6 or d7d5) already registered!
-        for b1 in ("e7e6", "d7d5"):
-            for w1 in COMMON_WHITE_FIRST_MOVES:
-                m2, c2, _ = self._match_moves([w1, b1], img_occ, img_yel)
-                if m2 == 0:
-                    self.moves = [w1, b1]
-                    return StepResult(status="WAIT", color="b", details=f"MOVES={w1} {b1}")
-                w2, assumed2 = self._pick_unique_candidate(c2)
-                if w2:
-                    analysis = self.engine.get_best_move([w1, b1, w2], movetime_ms)
-                    self.moves = [w1, b1, w2] + ([analysis.bestmove] if analysis.bestmove else [])
-                    return self._build_ok_result(
-                        analysis, f"{w1},{b1},{w2}", geom, assumed_promo=assumed2
-                    )
+        # General 2-ply / 3-ply opening sync (handles any manual Black move 1, not just e6/d5)
+        two_ply, _ = self._match_startpos_2ply(img_occ, img_yel)
+        exact_2 = [item for item in two_ply if item[0] == 0]
+        if len(exact_2) == 1:
+            _, _, w1, b1 = exact_2[0]
+            self.moves = [w1, b1]
+            return StepResult(status="WAIT", color="b", details=f"MOVES={w1} {b1}")
+
+        # Check if White already played move 2 (3-ply position) after a candidate (w1, b1)
+        three_ply_hits: List[Tuple[int, int, str, str, str, str, bool]] = []
+        for _, _, w1, b1 in two_ply[:16]:
+            m2, c2, _ = self._match_moves([w1, b1], img_occ, img_yel)
+            if m2 == 0:
+                self.moves = [w1, b1]
+                return StepResult(status="WAIT", color="b", details=f"MOVES={w1} {b1}")
+            w2, assumed2 = self._pick_unique_candidate(c2)
+            if w2:
+                m_fen = c2[0][4]
+                board_key = " ".join(m_fen.split()[:3])  # piece placement + turn + castling
+                yel_rank = -(img_yel.get(w2[2:4], 0) + img_yel.get(w2[:2], 0))
+                three_ply_hits.append((yel_rank, 0, board_key, w1, b1, w2, assumed2))
+        if three_ply_hits:
+            three_ply_hits.sort()
+            distinct_boards = {h[2] for h in three_ply_hits}
+            if len(distinct_boards) == 1:
+                _, _, _, w1, b1, w2, assumed2 = three_ply_hits[0]
+                analysis = self.engine.get_best_move([w1, b1, w2], movetime_ms)
+                self.moves = [w1, b1, w2] + ([analysis.bestmove] if analysis.bestmove else [])
+                return self._build_ok_result(
+                    analysis, f"{w1},{b1},{w2}", geom, assumed_promo=assumed2
+                )
 
         return StepResult(
             status="AMBIGUOUS",
@@ -1085,6 +1790,92 @@ class GameTracker:
             details=f"m0={m0} c0={[(c[0], -c[1], c[3]) for c in c0[:3]]}",
         )
 
+    def sync_puzzle(
+        self,
+        image_or_path: Image.Image | str | Path,
+        movetime_ms: int = 500,
+        *,
+        fen_override: Optional[str] = None,
+        color_override: Optional[str] = None,
+        screen_w: Optional[int] = None,
+        screen_h: Optional[int] = None,
+        y0_override: Optional[float] = None,
+        templates: Optional[Dict[str, Sequence[float]]] = None,
+        min_confidence: float = 0.55,
+    ) -> StepResult:
+        """Calibrate an arbitrary puzzle board, recognize its FEN, and compute move 1.
+
+        Move count is never hardcoded: Stockfish solves the position generically
+        (mate-in-N or tactical win) and subsequent replies are matched by `step()`.
+        """
+        im = (
+            image_or_path.convert("RGB")
+            if isinstance(image_or_path, Image.Image)
+            else Image.open(image_or_path).convert("RGB")
+        )
+        geom = self.geometry or calibrate_board(
+            im, screen_w=screen_w, screen_h=screen_h, y0_override=y0_override
+        )
+        self.geometry = geom
+
+        if fen_override:
+            fen = fen_override.strip()
+            parts = fen.split()
+            turn = parts[1] if len(parts) >= 2 and parts[1] in ("w", "b") else "w"
+            my_color = color_override or turn
+            self.color = my_color
+            self.start_fen = fen
+            self.moves = []
+            # Verify board occupancy roughly matches the supplied FEN
+            img_occ, _, geom = classify_board_image(im, my_color, geom)
+            self.geometry = geom
+            fen_occ = fen_to_board(fen)
+            mis = sum(1 for sq in fen_occ if fen_occ[sq] != img_occ[sq])
+            if mis > 2:
+                return StepResult(
+                    status="AMBIGUOUS",
+                    color=my_color,
+                    details=f"fen_override occupancy mismatch ({mis} squares) fen={fen}",
+                )
+            analysis = self.engine.get_best_move([], movetime_ms, start_fen=fen)
+            if analysis.bestmove:
+                self.moves = [analysis.bestmove]
+            res = self._build_ok_result(analysis, None, geom)
+            res.details = f"FEN={fen}"
+            return res
+
+        rec = recognize_board_fen(
+            im,
+            geometry=geom,
+            my_color=color_override,
+            engine=self.engine,
+            templates=templates,
+            screen_w=screen_w,
+            screen_h=screen_h,
+            y0_override=y0_override,
+        )
+        self.geometry = rec.geometry
+        self.color = rec.color
+        if not rec.is_valid or rec.min_confidence < min_confidence:
+            return StepResult(
+                status="AMBIGUOUS",
+                color=rec.color,
+                details=(
+                    f"puzzle_recognition_failed valid={rec.is_valid} "
+                    f"min_conf={rec.min_confidence:.3f} avg_conf={rec.avg_confidence:.3f} "
+                    f"fen='{rec.fen}' {rec.details}"
+                ).strip(),
+            )
+
+        self.start_fen = rec.fen
+        self.moves = []
+        analysis = self.engine.get_best_move([], movetime_ms, start_fen=rec.fen)
+        if analysis.bestmove:
+            self.moves = [analysis.bestmove]
+        res = self._build_ok_result(analysis, None, rec.geometry)
+        res.details = f"FEN={rec.fen} CONF={rec.min_confidence:.2f}/{rec.avg_confidence:.2f}"
+        return res
+
     def step(
         self,
         image_or_path: Image.Image | str | Path,
@@ -1110,7 +1901,7 @@ class GameTracker:
             new_moves = self.moves + [opp_m]
             if assumed:
                 self.last_assumed_promo_idx = len(self.moves)
-            analysis = self.engine.get_best_move(new_moves, movetime_ms)
+            analysis = self.engine.get_best_move(new_moves, movetime_ms, start_fen=self.start_fen)
             if analysis.bestmove:
                 self.moves = new_moves + [analysis.bestmove]
             else:
@@ -1132,7 +1923,9 @@ class GameTracker:
                     alt_opp, _ = self._pick_unique_candidate(alt_cands)
                     if alt_opp:
                         self.moves = alt_moves + [alt_opp]
-                        analysis = self.engine.get_best_move(self.moves, movetime_ms)
+                        analysis = self.engine.get_best_move(
+                            self.moves, movetime_ms, start_fen=self.start_fen
+                        )
                         if analysis.bestmove:
                             self.moves.append(analysis.bestmove)
                         return self._build_ok_result(analysis, alt_opp, geom)
@@ -1162,10 +1955,103 @@ class GameTracker:
             details=f"CUR_MIS={cur_mis} CANDS={[(c[0], -c[1], c[3]) for c in cands[:4]]}",
         )
 
+    def recover_from_board(
+        self,
+        image_or_path: Image.Image | str | Path,
+        movetime_ms: int = 150,
+    ) -> StepResult:
+        """Self-heal from a desynced/ambiguous board state so play continues without aborting.
+
+        Strategy:
+          1. Try rewinding 1..4 recent plies (catches mid-animation slips or missed moves).
+          2. Fall back to full visual FEN recognition (`recognize_board_fen`) from the live
+             board screenshot, resetting `start_fen` and computing the best move immediately.
+        """
+        im = (
+            image_or_path.convert("RGB")
+            if isinstance(image_or_path, Image.Image)
+            else Image.open(image_or_path).convert("RGB")
+        )
+        geom = self.geometry or calibrate_board(im)
+        self.geometry = geom
+        img_occ, img_yel, geom = classify_board_image(im, self.color, geom)
+        self.geometry = geom
+
+        # 1) Rewind 1..4 plies to repair brief animation slips (e.g. b7b6 -> b7b5)
+        max_rewind = min(4, len(self.moves))
+        for k in range(1, max_rewind + 1):
+            prefix = self.moves[:-k]
+            fen_p, _ = self.engine.get_fen_and_legal(prefix, start_fen=self.start_fen)
+            turn_p = fen_p.split()[1]
+            mis_p, cands_p, _ = self._match_moves(prefix, img_occ, img_yel)
+            if mis_p == 0:
+                self.moves = list(prefix)
+                if turn_p == self.color:
+                    analysis = self.engine.get_best_move(self.moves, movetime_ms, start_fen=self.start_fen)
+                    if analysis.bestmove:
+                        self.moves.append(analysis.bestmove)
+                    res = self._build_ok_result(analysis, f"rewind-{k}", geom)
+                    res.details = f"RECOVERED_REWIND={k}"
+                    return res
+                return StepResult(status="WAIT", color=self.color, details=f"RECOVERED_REWIND={k}")
+
+            cand_m, assumed = self._pick_unique_candidate(cands_p)
+            if cand_m:
+                new_prefix = list(prefix) + [cand_m]
+                fen_next, _ = self.engine.get_fen_and_legal(new_prefix, start_fen=self.start_fen)
+                turn_next = fen_next.split()[1]
+                self.moves = new_prefix
+                if turn_next == self.color:
+                    analysis = self.engine.get_best_move(self.moves, movetime_ms, start_fen=self.start_fen)
+                    if analysis.bestmove:
+                        self.moves.append(analysis.bestmove)
+                    res = self._build_ok_result(analysis, cand_m, geom, assumed_promo=assumed)
+                    res.details = f"RECOVERED_REWIND={k}+1"
+                    return res
+                return StepResult(status="WAIT", color=self.color, details=f"RECOVERED_REWIND={k}+1")
+
+        # 2) Full visual FEN re-sync from live screenshot
+        rec = recognize_board_fen(
+            im,
+            geometry=geom,
+            my_color=self.color,
+            engine=self.engine,
+        )
+        self.geometry = rec.geometry
+        if rec.is_valid:
+            self.start_fen = rec.fen
+            self.moves = []
+            self.last_assumed_promo_idx = None
+            analysis = self.engine.get_best_move([], movetime_ms, start_fen=rec.fen)
+            if analysis.bestmove:
+                self.moves = [analysis.bestmove]
+            res = self._build_ok_result(analysis, "fen-resync", rec.geometry)
+            res.details = f"RECOVERED_FEN={rec.fen} CONF={rec.min_confidence:.2f}/{rec.avg_confidence:.2f}"
+            return res
+
+        # If opponent king is in check, we already delivered check and it's opponent's turn
+        opp_color = "b" if self.color == "w" else "w"
+        if rec.pieces and is_king_in_check(rec.pieces, opp_color) and not is_king_in_check(rec.pieces, self.color):
+            opp_fen = board_pieces_to_fen(rec.pieces, side_to_move=opp_color)
+            self.start_fen = opp_fen
+            self.moves = []
+            self.last_assumed_promo_idx = None
+            return StepResult(
+                status="WAIT",
+                color=self.color,
+                details=f"RECOVERED_OPP_TURN_FEN={opp_fen}",
+            )
+
+        return StepResult(
+            status="AMBIGUOUS",
+            color=self.color,
+            details=f"RECOVERY_FAILED valid={rec.is_valid} conf={rec.min_confidence:.2f} {rec.details}".strip(),
+        )
+
     def play_now(self, movetime_ms: int = 150) -> StepResult:
         """Compute and commit best move from current move list without image matching."""
         geom = self.geometry or BoardGeometry.default_for(REF_SCREEN_W, REF_SCREEN_H)
-        analysis = self.engine.get_best_move(self.moves, movetime_ms)
+        analysis = self.engine.get_best_move(self.moves, movetime_ms, start_fen=self.start_fen)
         if analysis.bestmove:
             self.moves.append(analysis.bestmove)
         return self._build_ok_result(analysis, None, geom)
@@ -1186,6 +2072,8 @@ def _save_state(state_path: Path, tracker: GameTracker) -> None:
         "color": tracker.color,
         "moves": tracker.moves,
     }
+    if tracker.start_fen is not None:
+        payload["start_fen"] = tracker.start_fen
     if tracker.geometry is not None:
         payload["geometry"] = tracker.geometry.to_dict()
     with state_path.open("w", encoding="utf-8") as f:
@@ -1251,6 +2139,26 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     p_cal = sub.add_parser("calibrate", help="Calibrate board geometry on a screenshot")
     p_cal.add_argument("image", type=Path)
 
+    p_rec = sub.add_parser("recognize", help="Recognize an arbitrary board position (FEN) from screenshot")
+    p_rec.add_argument("image", type=Path)
+    p_rec.add_argument("--color", choices=("w", "b"), default=None, help="Optional player side override")
+
+    p_nfen = sub.add_parser("new_fen", help="Initialize state from an arbitrary FEN (e.g. daily puzzle)")
+    p_nfen.add_argument("fen", type=str)
+    p_nfen.add_argument("--color", choices=("w", "b"), default=None)
+    p_nfen.add_argument("moves", nargs="*")
+
+    p_sp = sub.add_parser("sync_puzzle", help="Calibrate, recognize puzzle FEN, and compute move 1")
+    p_sp.add_argument("image", type=Path)
+    p_sp.add_argument("movetime", type=int, nargs="?", default=500)
+    p_sp.add_argument("--fen", type=str, default=None, help="Optional visually verified FEN override")
+    p_sp.add_argument("--color", choices=("w", "b"), default=None, help="Optional player side override")
+
+    p_lt = sub.add_parser("learn_templates", help="Learn exact 6-piece templates from a startpos screenshot")
+    p_lt.add_argument("image", type=Path)
+    p_lt.add_argument("--color", choices=("w", "b"), default=None)
+    p_lt.add_argument("--out", type=Path, default=DEFAULT_TEMPLATES_FILE)
+
     args = parser.parse_args(argv)
 
     if args.cmd == "calibrate":
@@ -1262,11 +2170,30 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         print(json.dumps({"geometry": geom.to_dict(), "color": color, "counts": counts}, indent=2))
         return 0
 
+    if args.cmd == "learn_templates":
+        im = Image.open(args.image)
+        geom = calibrate_board(
+            im, screen_w=args.screen_w, screen_h=args.screen_h, y0_override=args.board_y0
+        )
+        learn_piece_templates_from_startpos(im, geom, my_color=args.color, save_path=args.out)
+        print(f"LEARNED_TEMPLATES {args.out}")
+        return 0
+
     if args.cmd == "new":
         args.state.parent.mkdir(parents=True, exist_ok=True)
         state = {"color": args.color, "moves": list(args.moves)}
         args.state.write_text(json.dumps(state, indent=2), encoding="utf-8")
         print("NEW GAME", state)
+        return 0
+
+    if args.cmd == "new_fen":
+        args.state.parent.mkdir(parents=True, exist_ok=True)
+        parts = args.fen.strip().split()
+        turn = parts[1] if len(parts) >= 2 and parts[1] in ("w", "b") else "w"
+        color = args.color or turn
+        state = {"color": color, "start_fen": args.fen.strip(), "moves": list(args.moves)}
+        args.state.write_text(json.dumps(state, indent=2), encoding="utf-8")
+        print("NEW PUZZLE", state)
         return 0
 
     if args.cmd == "undo":
@@ -1279,6 +2206,47 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         return 0
 
     with StockfishEngine(args.stockfish, skill_level=args.skill_level) as engine:
+        if args.cmd == "recognize":
+            rec = recognize_board_fen(
+                args.image,
+                my_color=args.color,
+                engine=engine,
+                screen_w=args.screen_w,
+                screen_h=args.screen_h,
+                y0_override=args.board_y0,
+            )
+            print(
+                json.dumps(
+                    {
+                        "fen": rec.fen,
+                        "color": rec.color,
+                        "is_valid": rec.is_valid,
+                        "min_confidence": round(rec.min_confidence, 4),
+                        "avg_confidence": round(rec.avg_confidence, 4),
+                        "details": rec.details,
+                        "geometry": rec.geometry.to_dict(),
+                    },
+                    indent=2,
+                )
+            )
+            return 0 if rec.is_valid else 2
+
+        if args.cmd == "sync_puzzle":
+            tracker = GameTracker(engine, move_mode=args.move_mode)
+            res = tracker.sync_puzzle(
+                args.image,
+                movetime_ms=args.movetime,
+                fen_override=args.fen,
+                color_override=args.color,
+                screen_w=args.screen_w,
+                screen_h=args.screen_h,
+                y0_override=args.board_y0,
+            )
+            if res.status in ("OK", "WAIT", "GAME_OVER"):
+                _save_state(args.state, tracker)
+            print(_format_step_output(res))
+            return 0 if res.status != "AMBIGUOUS" else 2
+
         if args.cmd == "sync1":
             tracker = GameTracker(engine, move_mode=args.move_mode)
             res = tracker.sync_opening(
@@ -1316,6 +2284,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             moves=list(state.get("moves", [])),
             geometry=geom,
             move_mode=args.move_mode,
+            start_fen=str(state["start_fen"]) if state.get("start_fen") else None,
         )
 
         if args.cmd == "step":

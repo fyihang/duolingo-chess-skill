@@ -116,6 +116,17 @@ class TestPinkyMCPClient(unittest.TestCase):
         self.assertIsNotNone(screen.find_element(("悔棋",), role="button", allow_disabled=True))
         self.assertTrue(screen.contains_any(("58:06",)))
 
+        # Elements without @x,y coordinates (e.g. iOS accessibility tree on active chess board)
+        no_coords = parse_screen(
+            "screen 1170x2532 · app: Duolingo (com.duolingo.DuolingoMobile) · portrait · keyboard hidden\n"
+            '[27] button "退出"\n'
+            'ocr "8:23" @409,252\n'
+        )
+        exit_btn = no_coords.find_element(("退出",), role="button")
+        self.assertIsNotNone(exit_btn)
+        self.assertEqual(exit_btn.ref, 27)
+        self.assertFalse(exit_btn.has_coords)
+
 
 if __name__ == "__main__":
     unittest.main()

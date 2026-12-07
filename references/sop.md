@@ -76,15 +76,39 @@ python3 scripts/chess_engine.py sync1 /path/to/screenshot.jpg 150
 | Matchmaking | `"正在为你匹配完美对手"` + `button "取消"` | Wait for `"退出"` |
 | Cooldown | `"你弃局太多了，请稍等"` + `"还剩 MM:SS"` | Tap `"取消"`, report remaining time |
 | Active board | `button "退出"` without `"继续"` / `"再来一次"` | Play moves |
+| Daily Puzzle home | `"多儿每日谜题"` / `"Daily Puzzle"` + `"破解谜题"` (or `"重来"` if solved) | Tap `"破解谜题"` (`--replay-puzzle` to tap `"重来"`) |
+| Daily Puzzle active | `button "退出"` + `"步内破解"` / `"谜题时间"` / `"Puzzle"` / `"Mate in"` | Run `sync_puzzle` + loop `step` until solved (any move count) |
+| Daily Puzzle solved | `"完美破解"` / `"轻松碾压"` / `"完美解决"` / `"分享战绩"` | Tap `"轻松碾压！"` → `"继续"` (avoid `"分享战绩"`, `"去分享"`) |
 | Game-end overlay | `"再来一次"`, `"晒一晒"`, `"继续"`, `"你超时了！"` | Tap `"继续"` |
-| Post-game popups | `"我可以！"`, `"耶！...真棒！"`, `"领取"`, `"跳过"`, `"不用了"` | Tap progression button (avoid `"复盘对局"`, `"晒一晒"`, `"去分享"`) |
+| Post-game popups | `"我可以！"`, `"耶！...真棒！"`, `"领取"`, `"跳过"`, `"不用了"` | Tap progression button (avoid `"复盘对局"`, `"晒一晒"`, `"去分享"`, `"分享战绩"`) |
+
+## 3.5 Daily Puzzle Workflow (Arbitrary Positions & Move Counts)
+
+Unlike standard matches starting from `startpos`, Duolingo Daily Puzzles start from arbitrary middlegame/endgame positions and vary in move count (1-move, 2-move, 3-move, 4+ move mates or non-mate tactical wins):
+
+1. **Standalone (recommended)**:
+   ```bash
+   python3 scripts/auto_play.py --mode puzzle
+   # Replay an already-solved puzzle or supply a visually verified FEN if needed:
+   python3 scripts/auto_play.py --mode puzzle --replay-puzzle
+   python3 scripts/auto_play.py --mode puzzle --fen "<FEN>"
+   ```
+2. **Agent fallback**:
+   - Capture the puzzle board with `phone_observe(screenshot=True)` and run:
+     ```bash
+     python3 scripts/chess_engine.py --screen-w 1170 --screen-h 2532 sync_puzzle /path/to/board.jpg 500
+     ```
+   - `sync_puzzle` auto-calibrates the puzzle board (typically `y0 ≈ 930` on `1170×2532` due to Duo's speech bubble), recognizes all 6 piece silhouettes (`P, N, B, R, Q, K`), infers orientation (`w` vs `b`) with king-in-check legality validation, solves with Stockfish, and saves `start_fen` to state.
+   - If piece recognition reports `STATUS=AMBIGUOUS` (e.g. a novel custom piece theme), inspect the screenshot visually and pass `--fen "<FEN>"` to `sync_puzzle` (or run `chess_engine.py new_fen "<FEN>"` + `play 500`).
+   - Execute move 1 using the printed `GESTURE`, then reuse the normal `chess_engine.py step /path/to/next.jpg 500` loop until Duolingo shows `"完美破解"` / `"轻松碾压！"` — never hardcode the move count.
+   - Optional: run `chess_engine.py learn_templates /path/to/startpos.jpg` once (also learned automatically on first match startpos) to cache phone- and theme-exact 16×16 piece silhouettes in `~/.cache/duolingo-chess/piece_templates.json`.
 
 ## 4. Pawn Promotion Handling
 
 - When Stockfish outputs a 5-character UCI move (e.g., `e7e8q`), move the pawn with a double-tap first (`e7` → `e8`).
 - Observe briefly (`wait_ms: 350`, `ocr: true`):
   - If Duolingo exposes an accessibility button for the piece (`后`/`Queen`, `车`/`Rook`, `象`/`Bishop`, `马`/`Knight`), tap by `ref`.
-  - Otherwise tap the vertical promotion column slot calculated by `BoardGeometry.promotion_choice_screen_xy` (Queen at promotion square, Rook 1 square inward, Bishop 2 inward, Knight 3 inward).
+  - Otherwise Duolingo displays a **horizontal** popover titled `"兵升变"` / `"Promote"` directly below the promotion square with four icons left-to-right: **Q, R, B, N** (at `ocr_y + 0.89 * sq` and horizontal offsets `-1.41, -0.47, +0.47, +1.41 * sq`, also computed by `BoardGeometry.promotion_choice_screen_xy`).
 - When the **opponent** promotes, occupancy alone matches `q/r/b/n` equally; `GameTracker` defaults to Queen (`q`) and automatically retries `n/r/b` on the next ply if a mismatch occurs.
 
 ## 5. Calibration & Non-Standard Screens

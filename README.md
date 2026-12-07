@@ -32,10 +32,10 @@ duolingo-chess-skill/
 - **Standalone & Zero-Token Execution**: `scripts/auto_play.py` talks directly to local Pinky MCP over stdio JSON-RPC with no LLM round-trip latency (~1–2s per move), eliminating Duolingo's 20-second move-1 timeout risk when playing Black.
 - **Persistent Stockfish + Background Pondering**: Keeps a single Stockfish UCI process alive across moves and precomputes responses to the predicted opponent reply while the opponent thinks (0 ms cache hits).
 - **Dynamic Board Calibration**: Auto-detects the 8×8 checkerboard geometry across portrait screen resolutions, dark/light themes, and both standard match (`y0≈832`) and low-contrast Daily Puzzle (`y0≈930`) layouts (with `--board-y0` manual override if needed).
-- **Daily Puzzle Solver (`--mode puzzle`, Any Position & Move Count)**: Recognizes arbitrary puzzle FENs locally via resolution- and theme-invariant 16×16 exterior-BFS piece silhouettes (`P, N, B, R, Q, K`), auto-learns exact phone/theme templates from `startpos` (or via `learn_templates`), validates White/Black orientation legality, solves any mate-in-N or tactical material-winning line with Stockfish, and loops dynamically via `GameTracker.step()` until completion — never hardcoding a fixed move count.
+- **Daily Puzzle & Chained Lesson Solver (`--mode puzzle`, Any Position & Move Count)**: Recognizes arbitrary puzzle FENs locally via resolution- and theme-invariant 16×16 exterior-BFS piece silhouettes (`P, N, B, R, Q, K`), auto-learns exact phone/theme templates from `startpos` (or via `learn_templates`), validates White/Black orientation legality, solves any mate-in-N or tactical material-winning line with Stockfish, loops dynamically via `GameTracker.step()` until completion, and supports chaining multiple consecutive puzzles (e.g. chess lessons) with `--games N`.
 - **Self-Healing Desync Recovery & Mid-Game Resume**: If an animation slip or dropped frame triggers `AMBIGUOUS`, `GameTracker.recover_from_board()` automatically rewinds 1–4 recent plies or falls back to full visual FEN re-sync so matches continue without aborting. Also supports taking over live games via `--mode current` (optionally with `--init-moves`).
 - **Hybrid Zero-Drop Gestures**: Uses fast `phone_drag` for single-square moves (8 surrounding squares), knight jumps (`1×2` / `2×1`, which have no legal intermediate drop squares), and initial 2-square pawn pushes; automatically switches to reliable `phone_batch` double-tap for multi-square slides (Q/R/B), castling, promotions, and retries.
-- **Horizontal Promotion & UI Resilience**: Resolves Duolingo's horizontal `"兵升变"` / `"Promote"` popover (`Q, R, B, N` left-to-right via accessibility ref, OCR header anchor, or geometry fallback), handles post-game / post-puzzle victory/leaderboard popups (avoiding share/review buttons), parses `toast:` messages and OCR button fallbacks, retries lobby start taps via coordinates on partial diffs, detects matchmaking cooldowns, and guarantees `phone_release` on exit or `Ctrl+C`.
+- **Verified Horizontal Promotion & UI Resilience**: Resolves Duolingo's in-board horizontal `"兵升变"` / `"Promote"` popover (`Q, R, B, N` left-to-right via 3-layer fallback: in-board accessibility button → board-bounded OCR header anchor with `< 1 px` calibrated offsets → clamped geometry, supporting both Queen and underpromotions, with post-tap dismissal verification and retry while ignoring lesson prompts above the board). Also handles post-game / post-puzzle popups (avoiding share/review buttons and static praise headings), parses `toast:` messages, retries lobby start taps via coordinates on partial diffs, detects matchmaking cooldowns, and guarantees `phone_release` on exit or `Ctrl+C`.
 
 ---
 
@@ -66,8 +66,9 @@ python3 scripts/auto_play.py --wins 2 --mode random --movetime 150
 # Play against Oscar AI with optional human-like pacing and adjustable strength
 python3 scripts/auto_play.py --games 1 --mode oscar --skill-level 15 --human-delay 0.5,1.5
 
-# Enter and solve today's Daily Puzzle automatically (works for any move count)
+# Enter and solve today's Daily Puzzle (or chain up to N consecutive puzzles/lessons)
 python3 scripts/auto_play.py --mode puzzle
+python3 scripts/auto_play.py --mode puzzle --games 5
 
 # Replay an already-solved Daily Puzzle, or pass a manually verified FEN / side override
 python3 scripts/auto_play.py --mode puzzle --replay-puzzle
@@ -115,7 +116,7 @@ Running through an Agent Harness like **Antigravity** combines the speed of the 
 
 ## Running Tests
 
-All 20 unit tests run locally using Python stdlib `unittest`, Pillow, and Stockfish (without touching your iPhone):
+All 22 unit tests run locally using Python stdlib `unittest`, Pillow, and Stockfish (without touching your iPhone):
 
 ```bash
 python3 -m unittest discover -s tests -v

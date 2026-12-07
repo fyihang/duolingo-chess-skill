@@ -32,10 +32,10 @@ duolingo-chess-skill/
 - **Exécution autonome sans consommer de tokens** : `scripts/auto_play.py` communique directement avec Pinky MCP via stdio JSON-RPC sans latence LLM (~1 à 2 s par coup), supprimant le risque de dépassement du chrono de 20 s au premier coup avec les Noirs.
 - **Stockfish persistant + réflexion en arrière-plan (Ponder)** : conserve un unique processus Stockfish actif et précalcule la réponse au coup attendu pendant que l'adversaire réfléchit (réponse instantanée en 0 ms en cas de correspondance).
 - **Calibration dynamique du plateau** : détecte automatiquement la grille 8×8 sur différentes résolutions en mode portrait, en thèmes clair et sombre, aussi bien en partie classique (`y0≈832`) que sur le plateau clair à faible contraste des énigmes du jour (`y0≈930`), avec option manuelle `--board-y0`.
-- **Résolution d'énigmes du jour (`--mode puzzle`, toute position et tout nombre de coups)** : identifie localement n'importe quelle position FEN grâce aux silhouettes 16×16 par BFS extérieur (`P, N, B, R, Q, K`), apprend automatiquement les gabarits exacts de l'appareil depuis `startpos` (ou via `learn_templates`, avec option `--fen`/`--color`), valide l'orientation légale Blancs/Noirs, résout les mats en N coups comme les gains tactiques avec Stockfish, et boucle dynamiquement via `GameTracker.step()` jusqu'à la fin de l'énigme sans jamais figer le nombre de coups.
+- **Résolution d'énigmes du jour et séries de leçons (`--mode puzzle`, toute position et tout nombre de coups)** : identifie localement n'importe quelle position FEN grâce aux silhouettes 16×16 par BFS extérieur (`P, N, B, R, Q, K`), apprend automatiquement les gabarits exacts de l'appareil depuis `startpos` (ou via `learn_templates`, avec option `--fen`/`--color`), valide l'orientation légale Blancs/Noirs, résout les mats en N coups comme les gains tactiques avec Stockfish, boucle dynamiquement via `GameTracker.step()` jusqu'à la fin et permet d'enchaîner plusieurs énigmes consécutives (leçons) avec `--games N`.
 - **Auto-réparation en cas de désynchronisation et reprise en cours de partie** : en cas d'image transitoire ou d'état `AMBIGUOUS`, `GameTracker.recover_from_board()` rembobine automatiquement 1 à 4 demi-coups ou resynchronise le FEN complet par vision afin de poursuivre sans interrompre la partie. Permet aussi de reprendre une partie en cours avec `--mode current` (et `--init-moves` en option).
 - **Stratégie de gestes hybride (zéro pièce lâchée)** : glisser-déposer rapide (`phone_drag`) pour les déplacements d'une case (8 cases adjacentes), les sauts de cavalier (`1×2` / `2×1`, sans case intermédiaire légale) et les poussées initiales de pion de 2 cases ; double-tap fiable (`phone_batch`) pour les longs trajets (D/T/F), roques, promotions et reprises.
-- **Promotion horizontale et robustesse UI** : gère la fenêtre horizontale de promotion `"兵升变"` / `"Promote"` (`Q, R, B, N` de gauche à droite via bouton d'accessibilité, ancrage OCR ou géométrie calculée), ferme proprement les écrans de fin de partie / classement / énigme (en évitant le partage et la revue), analyse les `toast:` et boutons OCR de secours, relance le démarrage de partie par coordonnées si besoin, détecte le délai de pénalité (*cooldown*) et garantit `phone_release` à la sortie ou sur `Ctrl+C`.
+- **Promotion horizontale vérifiée et robustesse UI** : résout la fenêtre horizontale de promotion `"兵升变"` / `"Promote"` à l'intérieur du plateau (`Q, R, B, N` de gauche à droite en 3 niveaux : bouton d'accessibilité → ancrage OCR borné au plateau avec précision `< 1 px` → géométrie bornée, compatible dame et sous-promotions, avec vérification de fermeture et relance tout en ignorant les consignes de leçon au-dessus du plateau). Ferme aussi proprement les écrans de fin de partie / classement / énigme (en évitant partage, revue et titres statiques de félicitations), analyse les `toast:`, relance le démarrage de partie par coordonnées si besoin, détecte le *cooldown* et garantit `phone_release` à la sortie ou sur `Ctrl+C`.
 
 ---
 
@@ -66,8 +66,9 @@ python3 scripts/auto_play.py --wins 2 --mode random --movetime 150
 # Affronter l'IA Oscar avec niveau ajustable et délai naturel optionnel
 python3 scripts/auto_play.py --games 1 --mode oscar --skill-level 15 --human-delay 0.5,1.5
 
-# Ouvrir et résoudre automatiquement l'énigme du jour (tout nombre de coups)
+# Ouvrir et résoudre automatiquement l'énigme du jour (ou enchaîner N énigmes/leçons)
 python3 scripts/auto_play.py --mode puzzle
+python3 scripts/auto_play.py --mode puzzle --games 5
 
 # Rejouer une énigme déjà résolue, ou fournir un FEN / camp vérifié manuellement
 python3 scripts/auto_play.py --mode puzzle --replay-puzzle
@@ -115,7 +116,7 @@ L'exécution dans un *Agent Harness* comme **Antigravity** associe la rapidité 
 
 ## Exécution des tests
 
-Les 20 tests unitaires s'exécutent localement avec `unittest` (bibliothèque standard Python), Pillow et Stockfish, sans toucher à votre iPhone :
+Les 22 tests unitaires s'exécutent localement avec `unittest` (bibliothèque standard Python), Pillow et Stockfish, sans toucher à votre iPhone :
 
 ```bash
 python3 -m unittest discover -s tests -v

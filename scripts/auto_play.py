@@ -99,9 +99,11 @@ PUZZLE_SOLVED_SIGNALS = (
     "破解成功",
     "分享战绩",
     "太棒了！下次见",
+    "正确！",
     "Puzzle solved",
     "Solved!",
     "Perfect solve",
+    "Correct!",
 )
 PUZZLE_RETRY_SIGNALS = ("再试一次", "答错了", "不对", "Try again", "Not quite", "Incorrect")
 PUZZLE_WHITE_HINTS = ("白方行棋", "白先", "White to move", "White's turn")
@@ -153,10 +155,59 @@ PROMO_LABEL_MAP = {
     "b": ("象", "主教", "Bishop"),
     "n": ("马", "骑士", "Knight"),
 }
-PROMO_HEADER_SIGNALS = ("兵升变", "升变", "Promote", "Promotion")
-PROMO_HORIZONTAL_OFFSETS = {"q": -1.41, "r": -0.47, "b": 0.47, "n": 1.41}
+PROMO_HEADER_SIGNALS = ("兵升变", "Promote", "Promotion")
+# Verified against Duolingo iOS 1170x2532 promotion popover (error < 1px across all 4 icons)
+PROMO_HORIZONTAL_OFFSETS = {"q": -1.33, "r": -0.38, "b": 0.54, "n": 1.50}
+PROMO_VERTICAL_OFFSET_FROM_HEADER = 0.92
+
+# OCR-only fallback button labels (excludes static toast headings like "真棒！" / "Awesome!")
+POST_GAME_OCR_ACTION_PRIORITIES = (
+    "轻松碾压",
+    "下一题",
+    "继续",
+    "我可以",
+    "领取",
+    "好的",
+    "下一步",
+    "跳过",
+    "不了",
+    "不用了",
+    "关闭",
+    "Continue",
+    "Claim",
+    "Got it",
+    "Next",
+    "Skip",
+    "No thanks",
+    "Close",
+)
 
 COOLDOWN_TIME_RE = re.compile(r"(\d{1,2}):(\d{2})")
+
+
+def find_promotion_header(
+    screen: ParsedScreen,
+    board_y0: Optional[float] = None,
+    board_size: Optional[float] = None,
+):
+    """Locate Duolingo's in-board promotion popover OCR title ('兵升变' / 'Promote').
+
+    Strictly checks OCR items inside the vertical board band with short header text
+    so lesson prompts above the board (e.g. '先捉双，再升变。') never false-trigger.
+    """
+    sh = screen.screen_h or 2532
+    y_min = board_y0 if board_y0 is not None else sh * 0.30
+    y_max = (board_y0 + board_size) if (board_y0 is not None and board_size is not None) else sh * 0.86
+    for item in screen.ocr:
+        txt = item.clean_text.strip()
+        if not txt or len(txt) > 12:
+            continue
+        if not (y_min <= item.y <= y_max):
+            continue
+        low = txt.lower()
+        if any(sig.lower() in low for sig in PROMO_HEADER_SIGNALS):
+            return item
+    return None
 
 
 def detect_ui_state(screen: ParsedScreen) -> str:
@@ -241,7 +292,7 @@ def select_post_game_button(screen: ParsedScreen) -> Optional[UIElement]:
                 continue
             if pl in label.lower():
                 return el
-    for pat in POST_GAME_BUTTON_PRIORITIES:
+    for pat in POST_GAME_OCR_ACTION_PRIORITIES:
         pl = pat.lower()
         for item in screen.ocr:
             label = item.clean_text
@@ -378,39 +429,57 @@ class DuolingoAutoPlayer:
         promo_piece: str,
         screen: ParsedScreen,
         fallback_xy: Optional[Tuple[int, int]] = None,
+        geometry: Optional[BoardGeometry] = None,
     ) -> Optional[ToolResult]:
         """Tap the requested piece in Duolingo's horizontal promotion popover."""
         piece = promo_piece.lower()
-        btn = screen.find_element(PROMO_LABEL_MAP.get(piece, ("后", "Queen")), role="button")
-        if btn is not None:
-            self.log(f"Promotion picker button found: '{btn.clean_label}' @{btn.x},{btn.y}")
-            return self.pinky.tap(ref=btn.ref, settle_ms=250, intent=f"Promote to {piece.upper()}")
+        sh = self.screen_h or screen.screen_h or 2532
+        board_y0_scr = geometry.y0 * geometry.scale_y if geometry is not None else self.board_y0
+        board_sz_scr = geometry.board_size * geometry.scale_x if geometry is not None else None
+        y_min = board_y0_scr if board_y0_scr is not None else sh * 0.30
+        y_max = (board_y0_scr + board_sz_scr) if (board_y0_scr is not None and board_sz_scr is not None) else sh * 0.86
 
-        # Anchor on the OCR title ("兵升变" / "Promote") when visible for exact horizontal centering
-        sq_screen = (self.screen_w or screen.screen_w or 1170) / 8.0
-        for item in screen.ocr:
-            txt = item.clean_text.lower()
-            if any(sig.lower() in txt for sig in PROMO_HEADER_SIGNALS):
-                x_off = PROMO_HORIZONTAL_OFFSETS.get(piece, -1.41)
-                tx = int(round(item.x + x_off * sq_screen))
-                ty = int(round(item.y + 0.89 * sq_screen))
-                self.log(
-                    f"Promotion popover OCR '{item.clean_text}' @{item.x},{item.y} -> tapping {piece.upper()} at ({tx}, {ty})"
-                )
-                return self.pinky.tap(x=tx, y=ty, settle_ms=250, intent=f"Promote to {piece.upper()}")
+        # Layer 1: In-board accessibility button (if exposed by future Duolingo versions)
+        pats = PROMO_LABEL_MAP.get(piece, ("后", "Queen"))
+        for el in screen.elements:
+            if el.role != "button" or el.disabled or not (y_min <= el.y <= y_max):
+                continue
+            lbl = el.clean_label.lower()
+            if any(p.lower() in lbl for p in pats):
+                self.log(f"Promotion picker button found: '{el.clean_label}' @{el.x},{el.y}")
+                return self.pinky.tap(ref=el.ref, settle_ms=350, intent=f"Promote to {piece.upper()}")
 
+        # Layer 2: Anchor directly on live OCR popover title ('兵升变' / 'Promote') inside the board
+        sw = self.screen_w or screen.screen_w or 1170
+        sq_screen = (board_sz_scr / 8.0) if board_sz_scr else (sw / 8.0)
+        header = find_promotion_header(screen, board_y0=board_y0_scr, board_size=board_sz_scr)
+        if header is not None:
+            x_off = PROMO_HORIZONTAL_OFFSETS.get(piece, -1.33)
+            tx = max(10, min(sw - 10, int(round(header.x + x_off * sq_screen))))
+            ty = max(10, min(sh - 10, int(round(header.y + PROMO_VERTICAL_OFFSET_FROM_HEADER * sq_screen))))
+            self.log(
+                f"Promotion popover OCR '{header.clean_text}' @{header.x},{header.y} -> tapping {piece.upper()} at ({tx}, {ty})"
+            )
+            return self.pinky.tap(x=tx, y=ty, settle_ms=350, intent=f"Promote to {piece.upper()}")
+
+        # Layer 3: Verified geometric fallback coordinate
         if fallback_xy is not None:
-            self.log(f"Tapping promotion coordinate for {piece.upper()} at {fallback_xy}")
+            self.log(f"Tapping promotion fallback coordinate for {piece.upper()} at {fallback_xy}")
             return self.pinky.tap(
                 x=fallback_xy[0],
                 y=fallback_xy[1],
-                settle_ms=250,
+                settle_ms=350,
                 intent=f"Promote to {piece.upper()}",
             )
         return None
 
-    def execute_move(self, res: StepResult, ply_label: str) -> ToolResult:
-        """Execute a computed move on the phone using drag or double-tap (+ promotion)."""
+    def execute_move(
+        self,
+        res: StepResult,
+        ply_label: str,
+        geometry: Optional[BoardGeometry] = None,
+    ) -> ToolResult:
+        """Execute a computed move on the phone using drag or double-tap (+ verified promotion)."""
         assert res.best_move and res.from_xy and res.to_xy
         bm = res.best_move
         intent = f"Play {ply_label} {bm} ({res.score or 'book'})"
@@ -420,6 +489,7 @@ class DuolingoAutoPlayer:
             return ToolResult(text="", images=[], is_error=False, raw={})
 
         self._apply_human_delay()
+        is_promo = len(bm) == 5
 
         if res.gesture == "drag":
             tr = self.pinky.drag(
@@ -428,27 +498,52 @@ class DuolingoAutoPlayer:
                 duration_ms=150,
                 hold_ms=0,
                 pause_ms=50,
-                settle_ms=150,
+                settle_ms=350 if is_promo else 150,
                 intent=intent,
             )
         else:
             tr = self.pinky.batch(
                 [
                     {"tool": "tap", "x": res.from_xy[0], "y": res.from_xy[1], "settle_ms": 0},
-                    {"tool": "tap", "x": res.to_xy[0], "y": res.to_xy[1], "settle_ms": 150},
+                    {"tool": "tap", "x": res.to_xy[0], "y": res.to_xy[1], "settle_ms": 350 if is_promo else 150},
                 ],
                 intent=intent,
             )
 
-        # Handle pawn promotion selector if 5-char UCI move (e.g. e7e8q)
-        if len(bm) == 5:
+        # Handle pawn promotion selector with live OCR anchoring + dismissal verification
+        if is_promo:
             promo_piece = bm[4].lower()
-            obs = self.pinky.observe(ocr=True, wait_ms=350)
-            screen = obs.parsed_screen()
+            board_y0_scr = geometry.y0 * geometry.scale_y if geometry is not None else self.board_y0
+            board_sz_scr = geometry.board_size * geometry.scale_x if geometry is not None else None
+            screen = tr.parsed_screen()
             self._update_screen_size(screen)
-            promo_tr = self._tap_promotion_choice(promo_piece, screen, fallback_xy=res.promo_xy)
+
+            # Wait up to 2 short observations for the promotion popover to render
+            header = find_promotion_header(screen, board_y0=board_y0_scr, board_size=board_sz_scr)
+            for wait_ms in (450, 600):
+                if header is not None:
+                    break
+                obs = self.pinky.observe(ocr=True, wait_ms=wait_ms)
+                screen = obs.parsed_screen()
+                self._update_screen_size(screen)
+                header = find_promotion_header(screen, board_y0=board_y0_scr, board_size=board_sz_scr)
+
+            promo_tr = self._tap_promotion_choice(
+                promo_piece, screen, fallback_xy=res.promo_xy, geometry=geometry
+            )
             if promo_tr is not None:
                 tr = promo_tr
+                # Verify popover actually dismissed; retry once if it stayed open
+                verify_obs = self.pinky.observe(ocr=True, wait_ms=350)
+                v_screen = verify_obs.parsed_screen()
+                self._update_screen_size(v_screen)
+                if find_promotion_header(v_screen, board_y0=board_y0_scr, board_size=board_sz_scr) is not None:
+                    self.log(f"Promotion popover still open after tap — retrying {promo_piece.upper()}...")
+                    retry_tr = self._tap_promotion_choice(
+                        promo_piece, v_screen, fallback_xy=res.promo_xy, geometry=geometry
+                    )
+                    if retry_tr is not None:
+                        tr = retry_tr
 
         return tr
 
@@ -667,7 +762,9 @@ class DuolingoAutoPlayer:
             unknown_streak = 0
 
             # If Duolingo's pawn-promotion popover is still open on screen, resolve it directly
-            if screen.contains_any(PROMO_HEADER_SIGNALS):
+            b_y0 = tracker.geometry.y0 * tracker.geometry.scale_y if tracker.geometry else self.board_y0
+            b_sz = tracker.geometry.board_size * tracker.geometry.scale_x if tracker.geometry else None
+            if find_promotion_header(screen, board_y0=b_y0, board_size=b_sz) is not None:
                 last_mv = tracker.moves[-1] if tracker.moves else ""
                 promo_piece = last_mv[4] if len(last_mv) == 5 else "q"
                 fallback_xy = (
@@ -675,7 +772,9 @@ class DuolingoAutoPlayer:
                     if tracker.geometry and len(last_mv) >= 4
                     else None
                 )
-                self._tap_promotion_choice(promo_piece, screen, fallback_xy=fallback_xy)
+                self._tap_promotion_choice(
+                    promo_piece, screen, fallback_xy=fallback_xy, geometry=tracker.geometry
+                )
                 continue
 
             im = tr.first_image()
@@ -702,7 +801,7 @@ class DuolingoAutoPlayer:
                     f"opp={res.opp_move or 'none'} -> play {res.best_move} "
                     f"({res.gesture}, {res.score or 'book'})"
                 )
-                self.execute_move(res, "move 1")
+                self.execute_move(res, "move 1", geometry=tracker.geometry)
                 if self.ponder and res.ponder_move:
                     self.engine.start_ponder(
                         tracker.moves, res.ponder_move, movetime_ms=max(250, self.movetime_ms * 2)
@@ -732,7 +831,7 @@ class DuolingoAutoPlayer:
                             f"#{game_index} Opening self-healed ({rec_res.details}) -> play "
                             f"{rec_res.best_move} ({rec_res.gesture}, {rec_res.score})"
                         )
-                        self.execute_move(rec_res, "recovered move")
+                        self.execute_move(rec_res, "recovered move", geometry=tracker.geometry)
                         continue
                     if rec_res.status == "WAIT":
                         synced = True
@@ -783,7 +882,9 @@ class DuolingoAutoPlayer:
             unknown_streak = 0
 
             # If Duolingo's pawn-promotion popover is still open on screen, resolve it directly
-            if screen.contains_any(PROMO_HEADER_SIGNALS):
+            b_y0 = tracker.geometry.y0 * tracker.geometry.scale_y if tracker.geometry else self.board_y0
+            b_sz = tracker.geometry.board_size * tracker.geometry.scale_x if tracker.geometry else None
+            if find_promotion_header(screen, board_y0=b_y0, board_size=b_sz) is not None:
                 last_mv = tracker.moves[-1] if tracker.moves else ""
                 promo_piece = last_mv[4] if len(last_mv) == 5 else "q"
                 fallback_xy = (
@@ -791,7 +892,9 @@ class DuolingoAutoPlayer:
                     if tracker.geometry and len(last_mv) >= 4
                     else None
                 )
-                self._tap_promotion_choice(promo_piece, screen, fallback_xy=fallback_xy)
+                self._tap_promotion_choice(
+                    promo_piece, screen, fallback_xy=fallback_xy, geometry=tracker.geometry
+                )
                 continue
 
             im = tr.first_image()
@@ -815,7 +918,7 @@ class DuolingoAutoPlayer:
                     f"#{game_index} M{ply_no}: opp={res.opp_move} -> {res.best_move} "
                     f"({res.gesture}, {res.score}){cache_tag}"
                 )
-                self.execute_move(res, f"move {ply_no}")
+                self.execute_move(res, f"move {ply_no}", geometry=tracker.geometry)
                 if self.ponder and res.ponder_move:
                     self.engine.start_ponder(
                         tracker.moves, res.ponder_move, movetime_ms=max(250, self.movetime_ms * 2)
@@ -826,7 +929,7 @@ class DuolingoAutoPlayer:
                 wait_streak = 0
                 ambiguous_streak = 0
                 self.log(f"#{game_index}: previous move {res.best_move} did not register — retrying via double-tap")
-                self.execute_move(res, "retry")
+                self.execute_move(res, "retry", geometry=tracker.geometry)
                 continue
 
             if res.status == "GAME_OVER":
@@ -850,7 +953,7 @@ class DuolingoAutoPlayer:
                         f"#{game_index} SELF-HEALED ({rec_res.details}) -> play "
                         f"{rec_res.best_move} ({rec_res.gesture}, {rec_res.score})"
                     )
-                    self.execute_move(rec_res, "recovered move")
+                    self.execute_move(rec_res, "recovered move", geometry=tracker.geometry)
                     if self.ponder and rec_res.ponder_move:
                         self.engine.start_ponder(
                             tracker.moves,
@@ -971,23 +1074,26 @@ class DuolingoAutoPlayer:
 
         return detect_ui_state(screen), screen
 
-    def dismiss_post_puzzle_to_home(self, max_taps: int = 8) -> None:
-        """Click through daily puzzle completion overlays (e.g. 轻松碾压！ -> 继续)."""
+    def dismiss_post_puzzle_to_home(self, max_taps: int = 8) -> str:
+        """Click through puzzle completion overlays (e.g. 轻松碾压！/继续) until home, lobby, or next puzzle."""
+        last_state = "UNKNOWN"
         for _ in range(max_taps):
             if self.stop_requested:
-                return
+                return last_state
             tr = self.pinky.observe(wait_ms=800)
             screen = tr.parsed_screen()
             self._update_screen_size(screen)
             state = detect_ui_state(screen)
-            if state in ("PUZZLE_HOME", "LOBBY", "PUZZLE_ACTIVE"):
-                return
+            last_state = state
+            if state in ("PUZZLE_HOME", "LOBBY", "PUZZLE_ACTIVE", "MATCH_ACTIVE", "DUOLINGO_OTHER_TAB"):
+                return state
             btn = select_post_game_button(screen)
             if btn:
                 self.log(f"Post-puzzle tap: '{btn.clean_label}'")
-                self.pinky.tap(ref=btn.ref, intent=f"Post-puzzle: {btn.clean_label}")
+                self._tap_ui_target(btn, intent=f"Post-puzzle: {btn.clean_label}")
                 continue
             time.sleep(0.7)
+        return last_state
 
     def play_daily_puzzle(self, puzzle_index: int = 1) -> GameRecord:
         """Enter and solve an arbitrary-length Duolingo Daily Puzzle using Stockfish.
@@ -1065,7 +1171,7 @@ class DuolingoAutoPlayer:
                     f"Puzzle #{puzzle_index} synced as {res.color.upper()} | "
                     f"play {res.best_move} ({res.gesture}, {res.score or 'eval'}) | {res.details}"
                 )
-                self.execute_move(res, "puzzle move 1")
+                self.execute_move(res, "puzzle move 1", geometry=tracker.geometry)
                 if self.dry_run:
                     return GameRecord(
                         index=puzzle_index,
@@ -1139,6 +1245,22 @@ class DuolingoAutoPlayer:
                     note=f"wrong_move_prompt fen={tracker.start_fen}",
                 )
 
+            # Resolve an open promotion popover inside the board before classifying squares
+            b_y0 = tracker.geometry.y0 * tracker.geometry.scale_y if tracker.geometry else self.board_y0
+            b_sz = tracker.geometry.board_size * tracker.geometry.scale_x if tracker.geometry else None
+            if find_promotion_header(screen, board_y0=b_y0, board_size=b_sz) is not None:
+                last_mv = tracker.moves[-1] if tracker.moves else ""
+                promo_piece = last_mv[4] if len(last_mv) == 5 else "q"
+                fallback_xy = (
+                    tracker.geometry.promotion_choice_screen_xy(last_mv[2:4], promo_piece, tracker.color)
+                    if tracker.geometry and len(last_mv) >= 4
+                    else None
+                )
+                self._tap_promotion_choice(
+                    promo_piece, screen, fallback_xy=fallback_xy, geometry=tracker.geometry
+                )
+                continue
+
             im = tr.first_image()
             if im is None:
                 continue
@@ -1175,7 +1297,7 @@ class DuolingoAutoPlayer:
                     f"Puzzle #{puzzle_index} M{ply_no}: opp={res.opp_move} -> {res.best_move} "
                     f"({res.gesture}, {res.score}){cache_tag}"
                 )
-                self.execute_move(res, f"puzzle move {ply_no}")
+                self.execute_move(res, f"puzzle move {ply_no}", geometry=tracker.geometry)
                 if self.ponder and res.ponder_move:
                     self.engine.start_ponder(
                         tracker.moves,
@@ -1191,7 +1313,7 @@ class DuolingoAutoPlayer:
                 self.log(
                     f"Puzzle #{puzzle_index}: previous move {res.best_move} did not register — retrying via double-tap"
                 )
-                self.execute_move(res, "puzzle retry")
+                self.execute_move(res, "puzzle retry", geometry=tracker.geometry)
                 continue
 
             if res.status == "GAME_OVER":
@@ -1227,13 +1349,26 @@ class DuolingoAutoPlayer:
 
     def run_session(self, target_games: int = 1, target_wins: Optional[int] = None) -> List[GameRecord]:
         if self.mode == "puzzle":
-            rec = self.play_daily_puzzle(puzzle_index=1)
-            self.records.append(rec)
-            if self.save_dir and rec.moves:
-                self.save_dir.mkdir(parents=True, exist_ok=True)
-                (self.save_dir / f"puzzle_1_{rec.outcome}.json").write_text(
-                    json.dumps(rec.__dict__, indent=2), encoding="utf-8"
-                )
+            max_puzzles = max(1, target_games)
+            for idx in range(1, max_puzzles + 1):
+                if self.stop_requested:
+                    break
+                rec = self.play_daily_puzzle(puzzle_index=idx)
+                self.records.append(rec)
+                if self.save_dir and rec.moves:
+                    self.save_dir.mkdir(parents=True, exist_ok=True)
+                    (self.save_dir / f"puzzle_{idx}_{rec.outcome}.json").write_text(
+                        json.dumps(rec.__dict__, indent=2), encoding="utf-8"
+                    )
+                if rec.outcome != "win" or self.dry_run:
+                    break
+                # If more puzzles requested, check whether we landed on a chained next puzzle (e.g. lesson)
+                if idx < max_puzzles and not self.stop_requested:
+                    tr = self.pinky.observe(wait_ms=600)
+                    next_state = detect_ui_state(tr.parsed_screen())
+                    if next_state not in ("PUZZLE_ACTIVE", "MATCH_ACTIVE"):
+                        self.log(f"Puzzle session complete after {idx} puzzle(s) (screen={next_state}).")
+                        break
             return self.records
 
         wins = 0

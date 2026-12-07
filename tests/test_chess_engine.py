@@ -270,7 +270,7 @@ class TestStockfishAndTracker(unittest.TestCase):
         self.assertEqual(res_3.status, "OK")
         self.assertEqual(tracker_3ply.moves[:3], ["e2e4", "c7c5", "g1f3"])
 
-        geom = ce.BoardGeometry.default_for(1170, 2532)
+        geom = ce.BoardGeometry.default_for(1170, 2532, y0_override=816)
         qx, qy = geom.promotion_choice_screen_xy("e8", "q", "w")
         rx, ry = geom.promotion_choice_screen_xy("e8", "r", "w")
         bx, by = geom.promotion_choice_screen_xy("e8", "b", "w")
@@ -282,6 +282,17 @@ class TestStockfishAndTracker(unittest.TestCase):
         self.assertLess(qx, rx)
         self.assertLess(rx, bx)
         self.assertLess(bx, nx)
+
+        # Verify edge-clamped right-edge promotion (h8) matches measured Duolingo iOS centers (<3px)
+        hq, hqy = geom.promotion_choice_screen_xy("h8", "q", "w")
+        hr, _ = geom.promotion_choice_screen_xy("h8", "r", "w")
+        hb, _ = geom.promotion_choice_screen_xy("h8", "b", "w")
+        hn, _ = geom.promotion_choice_screen_xy("h8", "n", "w")
+        self.assertLessEqual(abs(hq - 642), 3)
+        self.assertLessEqual(abs(hr - 781), 3)
+        self.assertLessEqual(abs(hb - 915), 3)
+        self.assertLessEqual(abs(hn - 1056), 3)
+        self.assertLessEqual(abs(hqy - 1183), 3)
 
     def test_gesture_mode_policy(self) -> None:
         self.assertEqual(ce.choose_gesture_mode("e2e4", "hybrid"), "drag")

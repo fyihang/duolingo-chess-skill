@@ -259,12 +259,13 @@ class BoardGeometry:
     ) -> Tuple[int, int]:
         """Return screen coordinates for Duolingo's horizontal pawn-promotion popover.
 
-        Verified on Duolingo iOS: promoting on the top edge (rank 8 as White, rank 1 as Black)
-        opens a horizontal rounded popover card directly below the promotion square titled
-        "兵升变" / "Promote" with four icons left-to-right: Q, R, B, N.
+        Verified on Duolingo iOS (1170x2532): promoting on the top edge (rank 8 as
+        White, rank 1 as Black) opens a ~4.55-square-wide rounded popover directly
+        below the promotion square titled "兵升变" / "Promote", with four icons
+        left-to-right: Q (-1.33*sq), R (-0.38*sq), B (+0.54*sq), N (+1.50*sq).
         """
-        promo_offsets = {"q": -1.41, "r": -0.47, "b": 0.47, "n": 1.41}
-        x_off = promo_offsets.get(promo_piece.lower(), -1.41)
+        promo_offsets = {"q": -1.33, "r": -0.38, "b": 0.54, "n": 1.50}
+        x_off = promo_offsets.get(promo_piece.lower(), -1.33)
         f = ord(to_sq[0]) - ord("a")
         r = int(to_sq[1]) - 1
         if my_color == "w":
@@ -274,16 +275,16 @@ class BoardGeometry:
             col = 7 - f
             base_row = r
         sq_cx = self.x0 + (col + 0.5) * self.sq
-        # Clamp card center horizontally so the ~4.5-square popover stays within screen bounds
-        min_cx = self.x0 + 2.45 * self.sq
-        max_cx = self.x0 + self.board_size - 2.45 * self.sq
+        # Clamp card center horizontally so the ~4.55-square popover stays inside the screen
+        min_cx = self.x0 + 2.28 * self.sq
+        max_cx = self.x0 + self.board_size - 2.28 * self.sq
         card_cx = max(min_cx, min(max_cx, sq_cx))
         ix = card_cx + x_off * self.sq
-        # Popover opens below rank 8/1 (top edge, ~2.5 squares below y0) or above bottom edge
+        # Popover icons sit ~2.51 squares below y0 (for top-edge promotions)
         if base_row <= 3:
-            iy = self.y0 + 2.50 * self.sq
+            iy = self.y0 + 2.51 * self.sq
         else:
-            iy = self.y0 + (7 - 2.50) * self.sq
+            iy = self.y0 + (8.0 - 2.51) * self.sq
         return int(round(ix * self.scale_x)), int(round(iy * self.scale_y))
 
     def to_dict(self) -> Dict[str, object]:

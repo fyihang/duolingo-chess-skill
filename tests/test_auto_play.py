@@ -194,6 +194,35 @@ class TestUIStateMachine(unittest.TestCase):
         self.assertTrue(args.replay_puzzle)
         self.assertIn("3R2K1", args.fen)
 
+    def test_promotion_header_ignores_lesson_prompt_and_matches_in_board_popover(self) -> None:
+        # Lesson prompt above board says "先捉双，再升变。" — must NOT trigger promotion popover!
+        prompt_only = parse_screen(
+            "screen 1170x2532 · app: Duolingo (com.duolingo.DuolingoMobile) · portrait · keyboard hidden\n"
+            '[25] button "退出" @108,252\n'
+            '[224] text "先捉双，再升变。" @678,637\n'
+            'ocr "先捉双，再升变。" @678,637\n'
+        )
+        self.assertIsNone(ap.find_promotion_header(prompt_only, board_y0=816, board_size=1170))
+
+        # Real promotion popover inside board has OCR title "兵升变" at y=1050
+        with_popover = parse_screen(
+            "screen 1170x2532 · app: Duolingo (com.duolingo.DuolingoMobile) · portrait · keyboard hidden\n"
+            '[25] button "退出" @108,252\n'
+            '[224] text "先捉双，再升变。" @678,637\n'
+            'ocr "兵升变" @836,1050\n'
+        )
+        hdr = ap.find_promotion_header(with_popover, board_y0=816, board_size=1170)
+        self.assertIsNotNone(hdr)
+        self.assertEqual((hdr.x, hdr.y), (836, 1050))
+
+    def test_post_game_ocr_does_not_tap_static_praise_heading(self) -> None:
+        # "真棒！" as plain OCR toast is NOT a clickable button; only "继续" should be tapped
+        screen = parse_screen(
+            "screen 1170x2532 · app: Duolingo (com.duolingo.DuolingoMobile) · portrait · keyboard hidden\n"
+            'ocr "真棒！" @238,2120\n'
+        )
+        self.assertIsNone(ap.select_post_game_button(screen))
+
 
 if __name__ == "__main__":
     unittest.main()

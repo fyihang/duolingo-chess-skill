@@ -105,10 +105,12 @@ Unlike standard matches starting from `startpos`, Duolingo Daily Puzzles start f
 
 ## 4. Pawn Promotion Handling
 
-- When Stockfish outputs a 5-character UCI move (e.g., `e7e8q`), move the pawn with a double-tap first (`e7` → `e8`).
-- Observe briefly (`wait_ms: 350`, `ocr: true`):
-  - If Duolingo exposes an accessibility button for the piece (`后`/`Queen`, `车`/`Rook`, `象`/`Bishop`, `马`/`Knight`), tap by `ref`.
-  - Otherwise Duolingo displays a **horizontal** popover titled `"兵升变"` / `"Promote"` directly below the promotion square with four icons left-to-right: **Q, R, B, N** (at `ocr_y + 0.89 * sq` and horizontal offsets `-1.41, -0.47, +0.47, +1.41 * sq`, also computed by `BoardGeometry.promotion_choice_screen_xy`).
+- When Stockfish outputs a 5-character UCI move (e.g., `e7e8q` or underpromotion `c7c8n`), move the pawn with a double-tap first (`e7` → `e8`, `settle_ms: 350`).
+- Observe with `ocr: true` (up to 2 attempts, `wait_ms: 450` / `600`) and look strictly **inside the vertical board band** for the popover:
+  - Layer 1: If Duolingo exposes an in-board accessibility button (`后`/`Queen`, `车`/`Rook`, `象`/`Bishop`, `马`/`Knight`), tap by `ref`.
+  - Layer 2 (default on Duolingo iOS): Anchor on the in-board OCR title `"兵升变"` / `"Promote"` (`len <= 12`, `board_y0 <= y <= board_y0 + board_size`, so lesson prompts above the board like `"先捉双，再升变。"` never false-trigger). Four icons sit left-to-right below the title at `ty + 0.92 * sq` with horizontal offsets **`-1.33, -0.38, +0.54, +1.50 * sq`** for **Q, R, B, N** (verified `< 1 px` error across left, center, and right edge files `c8`/`e8`/`h8`).
+  - Layer 3: Geometric fallback via `BoardGeometry.promotion_choice_screen_xy` (horizontal card clamp margin `2.28 * sq`, icon row `y0 + 2.51 * sq`).
+- After tapping the piece icon, verify via `observe(ocr=True, wait_ms=350)` that the `"兵升变"` popover dismissed, and retry once if it remained open.
 - When the **opponent** promotes, occupancy alone matches `q/r/b/n` equally; `GameTracker` defaults to Queen (`q`) and automatically retries `n/r/b` on the next ply if a mismatch occurs.
 
 ## 5. Calibration & Non-Standard Screens

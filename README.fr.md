@@ -7,6 +7,7 @@ Une solution **2-en-1** combinant un **script autonome en ligne de commande (zé
 > **Environnement et prérequis**
 > - **Conçu et testé sur Mac + iPhone** (hôte macOS exécutant Pinky et Stockfish, connecté à un véritable iPhone avec l'application Duolingo iOS).
 > - **Application préalable requise** : nécessite **[Pinky](https://github.com/DIYgod/pinky)** (`Pinky.app`) installé et appairé avec votre téléphone. Pinky fournit le serveur MCP local et assure la supervision en temps réel (vous voyez chaque coup et pouvez interrompre ou reprendre la main à tout moment).
+> - **Environnement d'exécution recommandé** : il est vivement conseillé d'utiliser ce projet au sein d'un *Agent Harness* tel qu'**Antigravity** (ou tout harness compatible Agent Skills). Les coups normaux restent exécutés à pleine vitesse par le script local sans tokens, tandis que le harness apporte une forte **capacité d'auto-réparation** en cas d'imprévu : inspection visuelle des captures, fermeture de nouvelles fenêtres Duolingo, reprise sur état `AMBIGUOUS` ou ajustement immédiat des sélecteurs et gabarits.
 > - **Sans installation automatique** : `SKILL.md` et les scripts restent dans ce dépôt par défaut sans modifier `~/.agents/skills` ni `~/.gemini`. Exécutez `./install-skill.sh` lorsque vous souhaitez l'installer comme Skill global.
 
 ---
@@ -95,9 +96,9 @@ python3 scripts/chess_engine.py sync_puzzle /path/to/puzzle.jpg 500
 
 ---
 
-## Utilisation 2 : Installation en tant qu'Agent Skill réutilisable
+## Utilisation 2 : Installation en tant qu'Agent Skill réutilisable (recommandé avec Antigravity)
 
-Pour déclencher ce flux depuis n'importe quelle nouvelle conversation Agent (ex. *« Gagne deux parties aléatoires sur Duolingo Chess »* ou *« Résous l'énigme d'échecs du jour sur Duolingo »*), installez le Skill une seule fois :
+L'exécution dans un *Agent Harness* comme **Antigravity** associe la rapidité du script autonome à une auto-réparation visuelle complète face aux évolutions d'interface, nouveaux popups ou cas limites de reconnaissance. Pour déclencher ce flux depuis n'importe quelle nouvelle conversation Agent (ex. *« Gagne deux parties aléatoires sur Duolingo Chess »* ou *« Résous l'énigme d'échecs du jour sur Duolingo »*), installez le Skill une seule fois :
 
 ```bash
 # Lien symbolique vers ~/.agents/skills/duolingo-chess (par défaut, multi-environnements ; synchronisé avec git)

@@ -7,6 +7,7 @@
 > **环境与前置依赖说明**
 > - **构建与验证环境**：本项目基于 **Mac + iPhone** 环境构建与实测（macOS 运行 Pinky 与 Stockfish，连接真机 iPhone 上的 Duolingo iOS 客户端）。
 > - **前置应用**：必须先安装并配置 **[Pinky](https://github.com/DIYgod/pinky)**（`Pinky.app`）。Pinky 提供本地 stdio MCP 服务与实时可视化监管，你在电脑窗口里可以随时查看每一步操作、批准授权或点击 Stop 接管手机。
+> - **推荐使用方式**：强烈建议在 **Antigravity** 等 Agent Harness 中以 Skill 形态运行本项目。常规对局仍由本地零 Token 脚本极速执行，同时依托 Harness 具备更强的**遇问题自修复能力**——当遇到 Duolingo 新活动弹窗、未知主题或偶发 `AMBIGUOUS` 识别异常时，Agent 可直接看图接管、纠偏局面甚至即时修复脚本与模板。
 > - **暂不自动安装**：本仓库将 `SKILL.md` 与脚本保留在项目目录内，不会改动 `~/.agents/skills` 或 `~/.gemini`。当你需要注册为全局 Skill 时，手动执行一次 `./install-skill.sh` 即可。
 
 ---
@@ -95,9 +96,9 @@ python3 scripts/chess_engine.py sync_puzzle /path/to/puzzle.jpg 500
 
 ---
 
-## 用法二：安装为全局 Agent Skill（新对话一句话唤起）
+## 用法二：安装为全局 Agent Skill（推荐在 Antigravity 等 Harness 中使用）
 
-如需在任意新对话中通过自然语言（例如 *“帮我用 Duolingo 赢两盘随机棋”* 或 *“帮我解一下今天的 Duolingo 每日象棋谜题”*）自动调用本 Skill，执行一次安装脚本即可：
+在 **Antigravity** 等支持 Agent Skills 的 Harness 中使用，既能享受独立脚本的高速与零 Token，又能在遇到 Duolingo UI 改版、奇葩活动弹窗或识别异常时由 Agent 自动接管并完成自修复。如需在任意新对话中通过自然语言（例如 *“帮我用 Duolingo 赢两盘随机棋”* 或 *“帮我解一下今天的 Duolingo 每日象棋谜题”*）自动调用本 Skill，执行一次安装脚本即可：
 
 ```bash
 # 默认以软链接安装到跨运行时目录 ~/.agents/skills/duolingo-chess（随仓库更新自动生效）

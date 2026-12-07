@@ -7,6 +7,7 @@ A **2-in-1 standalone terminal runner + reusable Agent Skill** for automating Du
 > **Environment & Prerequisite**
 > - **Built & tested on Mac + iPhone** (macOS host running Pinky + Stockfish, connected to a real iPhone running Duolingo iOS).
 > - **Prerequisite application**: Requires **[Pinky](https://github.com/DIYgod/pinky)** (`Pinky.app`) installed and paired with your phone. Pinky provides the local MCP server and real-time supervision (you can watch every move and stop or take over at any time).
+> - **Recommended runtime**: Running this skill inside an Agent Harness such as **Antigravity** (or other Agent Skills-compatible harnesses) is strongly recommended. Normal moves still run at full speed via the local zero-token script, while the harness provides strong **self-healing & fallback recovery**—visually inspecting screenshots, dismissing novel Duolingo popups, repairing `AMBIGUOUS` states, or patching selectors/templates on the fly when unexpected UI changes occur.
 > - **Not auto-installed**: `SKILL.md` and its scripts stay inside this repository by default and do not modify `~/.agents/skills` or `~/.gemini`. Run `./install-skill.sh` whenever you want to register it as a global Agent Skill.
 
 ---
@@ -95,9 +96,9 @@ python3 scripts/chess_engine.py sync_puzzle /path/to/puzzle.jpg 500
 
 ---
 
-## Usage 2: Install as a Reusable Agent Skill
+## Usage 2: Install as a Reusable Agent Skill (Recommended with Antigravity)
 
-To invoke this workflow from any new Agent conversation (e.g. *"Win 2 random Duolingo Chess matches on my iPhone"* or *"Solve today's Duolingo Daily Chess Puzzle"*), install the skill once:
+Running through an Agent Harness like **Antigravity** combines the speed of the standalone runner with full visual self-repair whenever Duolingo introduces new event modals, unexpected dialogs, or recognition edge cases. To invoke this workflow from any new Agent conversation (e.g. *"Win 2 random Duolingo Chess matches on my iPhone"* or *"Solve today's Duolingo Daily Chess Puzzle"*), install the skill once:
 
 ```bash
 # Symlink into ~/.agents/skills/duolingo-chess (default, cross-runtime; stays in sync with git)

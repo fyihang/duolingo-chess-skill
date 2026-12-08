@@ -196,6 +196,16 @@ class TestBoardCalibrationAndVision(unittest.TestCase):
         self.assertEqual(rec_b.fen.split()[0], fen_b.split()[0])
         self.assertEqual(rec_b.fen.split()[1], "b")
 
+        # Clustered top-edge White promotion endgame must NOT flip to Black!
+        fen_top_promo = "8/4k1PK/5q1P/8/8/8/8/8 w - - 0 1"
+        im_tp = render_synthetic_board(
+            fen_top_promo, my_color="w", dark_mode=False, board_y0=816, use_piece_shapes=True, low_contrast_light=True
+        )
+        rec_tp = ce.recognize_board_fen(im_tp, templates=learned)
+        self.assertTrue(rec_tp.is_valid)
+        self.assertEqual(rec_tp.color, "w")
+        self.assertEqual(rec_tp.fen, fen_top_promo)
+
 
 class TestStockfishAndTracker(unittest.TestCase):
     @classmethod

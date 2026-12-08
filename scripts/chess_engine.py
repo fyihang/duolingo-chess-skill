@@ -1121,8 +1121,16 @@ def recognize_board_fen(
                 detail = f"stockfish validation failed: {exc}"
 
         bias = bottom_bias_w if orient == "w" else -bottom_bias_w
-        # Prefer valid orientation overwhelmingly; tie-break by bottom center-of-mass & confidence
-        rank_score = (100.0 if valid else 0.0) + bias * 2.0 + avg_c * 5.0
+        # Bonus if the moving side has a pawn on screen row 1 (its 7th rank, ready to promote)
+        promo_pawn = "P" if orient == "w" else "p"
+        promo_rank = "7" if orient == "w" else "2"
+        has_promo_pawn = any(pieces.get(f + promo_rank) == promo_pawn for f in "abcdefgh")
+        promo_bonus = 2.0 if has_promo_pawn else 0.0
+        # Mild White-at-bottom prior (+1.5) prevents near-tied endgames (e.g. all pieces
+        # clustered near the top promotion edge) from accidentally flipping to Black.
+        white_prior = 1.5 if orient == "w" else 0.0
+        # Prefer valid orientation overwhelmingly; tie-break by bottom center-of-mass, promo rank & confidence
+        rank_score = (100.0 if valid else 0.0) + bias * 2.0 + promo_bonus + white_prior + avg_c * 5.0
         candidates.append(
             (
                 rank_score,

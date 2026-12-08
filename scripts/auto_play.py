@@ -1207,6 +1207,8 @@ class DuolingoAutoPlayer:
         # Step 2: Generic reply loop for ANY puzzle move count (1, 2, 3, 4+ moves)
         ambiguous_streak = 0
         wait_streak = 0
+        retry_streak = 0
+        flipped_orientation = False
         while not self.stop_requested:
             poll_wait = 900 if wait_streak < 3 else 1400
             tr = self.pinky.observe(screenshot=True, wait_ms=poll_wait)
@@ -1291,6 +1293,7 @@ class DuolingoAutoPlayer:
             if res.status == "OK":
                 wait_streak = 0
                 ambiguous_streak = 0
+                retry_streak = 0
                 ply_no = (len(tracker.moves) + 1) // 2
                 cache_tag = " [ponder-hit]" if res.from_ponder_cache else ""
                 self.log(
@@ -1310,8 +1313,66 @@ class DuolingoAutoPlayer:
             if res.status == "RETRY_LAST":
                 wait_streak = 0
                 ambiguous_streak = 0
+                retry_streak += 1
+                # If Move 1 repeatedly fails to register and orientation wasn't pinned,
+                # the recognizer likely inverted W/B on a clustered endgame — flip and re-solve once!
+                if (
+                    retry_streak == 2
+                    and len(tracker.moves) == 1
+                    and not flipped_orientation
+                    and not self.puzzle_color
+                    and not self.puzzle_fen
+                ):
+                    alt_color = "w" if tracker.color == "b" else "b"
+                    self.log(
+                        f"Puzzle #{puzzle_index}: move 1 ({res.best_move}) rejected twice as {tracker.color.upper()} "
+                        f"— flipping orientation to {alt_color.upper()} and re-solving..."
+                    )
+                    flipped_orientation = True
+                    retry_streak = 0
+                    alt_tracker = GameTracker(
+                        self.engine, geometry=tracker.geometry, move_mode=self.move_mode
+                    )
+                    alt_res = alt_tracker.sync_puzzle(
+                        im,
+                        movetime_ms=puzzle_movetime,
+                        color_override=alt_color,
+                        screen_w=self.screen_w,
+                        screen_h=self.screen_h,
+                        y0_override=self.board_y0,
+                    )
+                    if alt_res.status == "OK":
+                        tracker = alt_tracker
+                        self.log(
+                            f"Puzzle #{puzzle_index} re-synced as {alt_res.color.upper()} | "
+                            f"play {alt_res.best_move} ({alt_res.gesture}, {alt_res.score or 'eval'}) | {alt_res.details}"
+                        )
+                        self.execute_move(alt_res, "puzzle move 1 (flipped)", geometry=tracker.geometry)
+                        if self.ponder and alt_res.ponder_move:
+                            self.engine.start_ponder(
+                                tracker.moves,
+                                alt_res.ponder_move,
+                                movetime_ms=max(300, puzzle_movetime),
+                                start_fen=tracker.start_fen,
+                            )
+                        continue
+                if retry_streak > 3:
+                    self.engine.stop_ponder()
+                    self._maybe_save_debug(f"p{puzzle_index}_retry_limit", tr)
+                    self.log(
+                        f"Puzzle #{puzzle_index}: move {res.best_move} still did not register after 3 retries; stopping cleanly."
+                    )
+                    return GameRecord(
+                        index=puzzle_index,
+                        color=tracker.color,
+                        outcome="aborted",
+                        plies=len(tracker.moves),
+                        moves=list(tracker.moves),
+                        duration_sec=time.monotonic() - t0,
+                        note=f"retry_limit_exceeded move={res.best_move} fen={tracker.start_fen}",
+                    )
                 self.log(
-                    f"Puzzle #{puzzle_index}: previous move {res.best_move} did not register — retrying via double-tap"
+                    f"Puzzle #{puzzle_index}: previous move {res.best_move} did not register — retrying via double-tap ({retry_streak}/3)"
                 )
                 self.execute_move(res, "puzzle retry", geometry=tracker.geometry)
                 continue

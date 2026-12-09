@@ -46,41 +46,188 @@ from pinky_mcp import (  # noqa: E402
 
 DUOLINGO_BUNDLE_ID = "com.duolingo.DuolingoMobile"
 
-# Multilingual (ZH + EN) UI keyword patterns verified against Duolingo iOS
-EXIT_MATCH_LABELS = ("退出", "Resign", "Quit")
+# Multilingual (ZH + EN + FR) UI keyword patterns verified against Duolingo iOS & Android 6.106.7 resources.arsc
+EXIT_MATCH_LABELS = ("退出", "Quit", "Exit", "Resign", "Quitter", "Abandonner")
+CONTINUE_BUTTON_LABELS = ("继续", "Continue", "Continuer", "Keep going")
+GAME_OVER_END_BUTTON_LABELS = (
+    "继续",
+    "Continue",
+    "Continuer",
+    "再来一次",
+    "Rematch",
+    "Try again",
+    "Réessaie",
+    "晒一晒",
+    "Show it off",
+    "Partager la nouvelle",
+    "复盘对局",
+    "Review",
+    "Revoir",
+)
 GAME_OVER_SIGNALS = (
+    # ZH
     "再来一次",
     "晒一晒",
     "你超时了",
+    "你已超时",
+    "超时了",
+    "时间用尽",
     "复盘对局",
     "太太太丝滑",
+    "简直了！丝滑",
+    "这局和了",
+    "和了？",
     "平局",
+    "逼和",
     "将杀",
     "认输",
+    "弃局了",
     "胜利",
+    "你赢了",
+    "你输了",
+    "下回再战",
+    "此对局已取消",
+    # EN
     "Rematch",
+    "Show it off",
     "Checkmate",
     "Stalemate",
     "Timeout",
+    "You took too long",
+    "ran out of time",
+    "Outta time",
+    "Clocked",
     "You won",
     "You lost",
+    "That's a draw",
+    "That’s a draw",
+    "It's a draw",
+    "It’s a draw",
+    "Drawn?",
     "Draw",
+    "Match resigned",
+    "opponent resigned",
+    "opponent quit",
+    "Smooooth",
+    "Come back for another match",
+    "match has been canceled",
+    # FR
+    "Échec et mat",
+    "Pat !",
+    "C'est un pat",
+    "C’est un pat",
+    "C'est une nulle",
+    "C’est une nulle",
+    "Match nul",
+    "Temps écoulé",
+    "trop de temps à jouer",
+    "En PLS",
+    "Partie abandonnée",
+    "adversaire a abandonné",
+    "adversaire a quitté",
+    "Tu as gagné",
+    "Tu as remporté",
+    "Tu as perdu",
+    "Joliii",
+    "Partager la nouvelle",
+    "Reviens vite pour une autre partie",
+    "partie a été annulée",
 )
-COOLDOWN_SIGNALS = ("你弃局太多了", "弃局太多", "too many games", "Please wait")
-MATCHMAKING_SIGNALS = ("正在为你匹配", "匹配", "Finding", "Searching for")
-LOBBY_SIGNALS = ("开启对局", "挑战随机对手", "挑战奥斯卡", "开始对局", "Start match", "Play Oscar")
-CHESS_TAB_LABELS = ("国际象棋对局", "Chess")
+COOLDOWN_SIGNALS = (
+    "你弃局太多了",
+    "弃局太多",
+    "暂时无法开始对局",
+    "You abandoned too many matches",
+    "abandoned too many",
+    "too many games",
+    "Please wait",
+    "Chess Matches are currently unavailable",
+    "Tu as abandonné trop de parties",
+    "merci de patienter",
+    "ne sont pas disponibles pour le moment",
+)
+MATCHMAKING_SIGNALS = (
+    "正在为你匹配",
+    "匹配",
+    "I’m finding you the perfect opponent",
+    "I'm finding you the perfect opponent",
+    "Finding",
+    "Searching for",
+    "Je cherche l'adversaire idéal",
+    "Je cherche l’adversaire idéal",
+)
+LOBBY_SIGNALS = (
+    # ZH
+    "开启对局",
+    "挑战随机对手",
+    "真人对局",
+    "挑战奥斯卡",
+    "挑战好友",
+    "开始对局",
+    "对战记录",
+    # EN
+    "Start match",
+    "LET’S PLAY",
+    "LET'S PLAY",
+    "Play Oscar",
+    "Play a Person",
+    "Play a Friend",
+    "Match history",
+    # FR
+    "Commencer la partie",
+    "C'EST PARTI",
+    "C’EST PARTI",
+    "Jouer contre Oscar",
+    "Jouer contre quelqu'un",
+    "Jouer contre quelqu’un",
+    "Jouer contre un ami",
+    "Historique des parties",
+)
+CHESS_TAB_LABELS = ("国际象棋对局", "Chess Matches", "Chess", "Parties d'échecs", "Parties d’échecs", "Échecs")
 MODE_LABELS = {
-    "random": ("挑战随机对手", "Random opponent", "Random"),
-    "oscar": ("挑战奥斯卡", "Oscar"),
+    "random": (
+        "挑战随机对手",
+        "真人对局",
+        "Play a Person",
+        "Random opponent",
+        "Random",
+        "Jouer contre quelqu'un",
+        "Jouer contre quelqu’un",
+    ),
+    "oscar": ("挑战奥斯卡", "和奥斯卡对局", "Play Oscar", "Oscar", "Jouer contre Oscar"),
 }
-START_MATCH_LABELS = ("开始对局", "Start match", "Play match")
-CANCEL_LABELS = ("取消", "Cancel")
+START_MATCH_LABELS = (
+    "开始对局",
+    "Start match",
+    "Play match",
+    "LET’S PLAY",
+    "LET'S PLAY",
+    "Commencer la partie",
+    "C'EST PARTI",
+    "C’EST PARTI",
+)
+CANCEL_LABELS = ("取消", "Cancel", "Annuler")
 
-# Daily Puzzle UI signals (ZH + EN)
-PUZZLE_HOME_SIGNALS = ("多儿每日谜题", "每日谜题", "Daily Puzzle")
-PUZZLE_START_LABELS = ("破解谜题", "Solve puzzle", "Start puzzle", "Play puzzle")
-PUZZLE_REPLAY_LABELS = ("重来", "Replay", "Play again")
+# Daily Puzzle UI signals (ZH + EN + FR)
+PUZZLE_HOME_SIGNALS = (
+    "多儿每日谜题",
+    "每日谜题",
+    "Duo’s Daily Puzzle",
+    "Duo's Daily Puzzle",
+    "Daily Puzzle",
+    "Problème du jour de Duo",
+    "Problème du jour",
+)
+PUZZLE_START_LABELS = (
+    "破解谜题",
+    "Solve it",
+    "Solve the puzzle",
+    "Solve puzzle",
+    "Start puzzle",
+    "Play puzzle",
+    "Résous le problème",
+)
+PUZZLE_REPLAY_LABELS = ("重来", "Replay", "Redo", "Play again", "Recommencer", "Rejouer")
 PUZZLE_ACTIVE_SIGNALS = (
     "步内破解",
     "谜题时间",
@@ -91,50 +238,125 @@ PUZZLE_ACTIVE_SIGNALS = (
     "Puzzle",
     "Best move",
     "Find the best",
+    "Résous ce problème en",
+    "Problème",
 )
 PUZZLE_SOLVED_SIGNALS = (
     "完美破解",
     "完美解决",
     "轻松碾压",
     "破解成功",
+    "谜题已破解",
+    "谜题已完成",
     "分享战绩",
     "太棒了！下次见",
     "正确！",
     "Puzzle solved",
+    "Puzzle complete",
     "Solved!",
     "Perfect solve",
+    "Crushed it",
     "Correct!",
+    "Problème résolu",
+    "Problème terminé",
+    "Je gère",
+    "Parfait !",
 )
-PUZZLE_RETRY_SIGNALS = ("再试一次", "答错了", "不对", "Try again", "Not quite", "Incorrect")
-PUZZLE_WHITE_HINTS = ("白方行棋", "白先", "White to move", "White's turn")
-PUZZLE_BLACK_HINTS = ("黑方行棋", "黑先", "Black to move", "Black's turn")
+PUZZLE_RETRY_SIGNALS = (
+    "再试一次",
+    "再试试吧",
+    "答错了",
+    "不对",
+    "有更好的走法",
+    "Try again",
+    "Not quite",
+    "Incorrect",
+    "Better move available",
+    "Réessaie",
+    "Pas tout à fait",
+    "Un meilleur coup est possible",
+)
+PUZZLE_WHITE_HINTS = ("白方行棋", "白先", "White to move", "White's turn", "Aux blancs de jouer", "Trait aux blancs")
+PUZZLE_BLACK_HINTS = ("黑方行棋", "黑先", "Black to move", "Black's turn", "Aux noirs de jouer", "Trait aux noirs")
 
-# Safe post-game / post-puzzle progression buttons (explicitly excluding Share / Review / Rematch)
+# Safe post-game / post-puzzle progression buttons (explicitly excluding Share / Review / Rematch / Upsells)
 POST_GAME_BUTTON_PRIORITIES = (
+    # ZH
     "轻松碾压",
     "下一题",
     "继续",
     "打开宝箱",
+    "领取宝箱",
     "我可以",
+    "我能行",
     "真棒",
+    "棒棒哒",
     "领取",
+    "知道了",
     "好的",
+    "好吧",
     "下一步",
     "跳过",
+    "不要提醒",
+    "稍后再说",
+    "下次再说",
+    "以后再说",
+    "稍后选择",
+    "稍后再看",
+    "不，谢谢",
     "不了",
     "不用了",
+    "算了吧",
+    "放弃优惠",
     "关闭",
+    # EN
+    "Crushed it",
     "Continue",
+    "Keep going",
     "Open chest",
+    "Claim chest",
+    "I can do it",
+    "Yay,",
+    "Nice,",
+    "Nice one",
     "Claim",
     "Got it",
+    "Done",
     "Awesome",
     "Next",
     "Skip",
+    "Not now",
+    "Maybe later",
+    "Later",
     "No thanks",
     "Close",
+    "Dismiss",
+    # FR
+    "Je gère",
+    "Continuer",
+    "Ouvrir le coffre",
+    "Ouvrir mon coffre",
+    "Je peux y arriver",
+    "Je peux le faire",
+    "Youpi,",
+    "Super,",
+    "Joli,",
+    "Récupérer",
+    "Ma récompense",
+    "D'accord",
+    "D’accord",
+    "Suivant",
+    "Passer",
+    "Pas maintenant",
+    "Plus tard",
+    "Non merci",
+    "Non, merci",
+    "Ignorer l'offre",
+    "Ignorer l’offre",
+    "Fermer",
 )
 POST_GAME_AVOID = (
+    # ZH — review / share / rematch / nudge / paid upsells
     "复盘",
     "晒一晒",
     "晒一下",
@@ -143,43 +365,100 @@ POST_GAME_AVOID = (
     "分享",
     "再来一次",
     "重来",
+    "提醒一下",
+    "领取免费",
+    "领取优惠",
+    "领取体验",
+    # EN
     "Review",
     "Share",
+    "Show it off",
+    "Tell the world",
     "Rematch",
+    "Try again",
     "Replay",
+    "Redo",
+    "Nudge",
+    "Claim free super",
+    "Claim offer",
+    "Try for",
+    # FR
+    "Revoir",
+    "Revois",
+    "Partager",
+    "Partage",
+    "Dis-le",
+    "Réessaie",
+    "Recommencer",
+    "Rejouer",
+    "Réveiller",
+    "Activer super",
+    "profite de l'offre",
+    "profite de l’offre",
+    "Essaie pour",
 )
 
 PROMO_LABEL_MAP = {
-    "q": ("后", "皇后", "Queen"),
-    "r": ("车", "城堡", "Rook"),
-    "b": ("象", "主教", "Bishop"),
-    "n": ("马", "骑士", "Knight"),
+    "q": ("后", "皇后", "Queen", "Dame", "Reine"),
+    "r": ("车", "城堡", "Rook", "Tour"),
+    "b": ("象", "主教", "Bishop", "Fou"),
+    "n": ("马", "骑士", "Knight", "Cavalier"),
 }
-PROMO_HEADER_SIGNALS = ("兵升变", "Promote", "Promotion")
+PROMO_HEADER_SIGNALS = ("兵升变", "Pawn promotion", "Promote", "Promotion du pion", "Promotion")
 # Verified against Duolingo iOS 1170x2532 promotion popover (error < 1px across all 4 icons)
 PROMO_HORIZONTAL_OFFSETS = {"q": -1.33, "r": -0.38, "b": 0.54, "n": 1.50}
 PROMO_VERTICAL_OFFSET_FROM_HEADER = 0.92
 
-# OCR-only fallback button labels (excludes static toast headings like "真棒！" / "Awesome!")
+# OCR-only fallback button labels (excludes static toast headings like "真棒！" / "Awesome!" / "Super !")
 POST_GAME_OCR_ACTION_PRIORITIES = (
+    # ZH
     "轻松碾压",
     "下一题",
     "继续",
+    "打开宝箱",
     "我可以",
+    "我能行",
     "领取",
+    "知道了",
     "好的",
     "下一步",
     "跳过",
+    "不要提醒",
+    "稍后再说",
+    "下次再说",
+    "不，谢谢",
     "不了",
     "不用了",
+    "算了吧",
     "关闭",
+    # EN
+    "Crushed it",
     "Continue",
+    "Open chest",
+    "I can do it",
     "Claim",
     "Got it",
     "Next",
     "Skip",
+    "Not now",
+    "Maybe later",
     "No thanks",
     "Close",
+    # FR
+    "Je gère",
+    "Continuer",
+    "Ouvrir le coffre",
+    "Je peux y arriver",
+    "Récupérer",
+    "D'accord",
+    "D’accord",
+    "Suivant",
+    "Passer",
+    "Pas maintenant",
+    "Plus tard",
+    "Non merci",
+    "Non, merci",
+    "Fermer",
 )
 
 COOLDOWN_TIME_RE = re.compile(r"(\d{1,2}):(\d{2})")
@@ -200,7 +479,7 @@ def find_promotion_header(
     y_max = (board_y0 + board_size) if (board_y0 is not None and board_size is not None) else sh * 0.86
     for item in screen.ocr:
         txt = item.clean_text.strip()
-        if not txt or len(txt) > 12:
+        if not txt or len(txt) > 22:
             continue
         if not (y_min <= item.y <= y_max):
             continue
@@ -231,7 +510,7 @@ def detect_ui_state(screen: ParsedScreen) -> str:
         return "PUZZLE_RETRY"
 
     has_game_over = screen.contains_any(GAME_OVER_SIGNALS)
-    has_continue = screen.find_element(("继续", "Continue"), role="button") is not None
+    has_continue = screen.find_element(CONTINUE_BUTTON_LABELS, role="button") is not None
     has_puzzle_active = screen.contains_any(PUZZLE_ACTIVE_SIGNALS)
 
     if has_exit and has_puzzle_active and not has_game_over and not has_continue:
@@ -261,7 +540,8 @@ def infer_puzzle_color_hint(screen: ParsedScreen) -> Optional[str]:
 def extract_cooldown_seconds(screen: ParsedScreen) -> Optional[int]:
     """Parse remaining matchmaking cooldown (MM:SS) from Duolingo screen text."""
     for text in screen.all_texts():
-        if "还剩" in text or "left" in text.lower() or "wait" in text.lower():
+        tl = text.lower()
+        if "还剩" in text or "left" in tl or "wait" in tl or "restant" in tl or "patienter" in tl:
             m = COOLDOWN_TIME_RE.search(text)
             if m:
                 return int(m.group(1)) * 60 + int(m.group(2))
@@ -306,31 +586,136 @@ def select_post_game_button(screen: ParsedScreen) -> Optional[UIElement]:
 
 
 def infer_game_outcome(screen: ParsedScreen, last_score: str) -> str:
-    text = strip_bidi(screen.raw_text)
+    texts = screen.all_texts()
+    text = strip_bidi("\n".join(texts) if texts else screen.raw_text)
+    low = text.lower()
+
+    # 1) Explicit wins (check opponent forfeit/timeout BEFORE self-loss substring matches)
     if any(
-        k in text
+        k in low
         for k in (
             "你的对手认输",
             "对手认输",
+            "你的对手弃局",
+            "对手弃局",
+            "你的对手已超时",
             "对手超时",
-            "Opponent resigned",
-            "Opponent timed out",
+            "你的对手时间用尽",
+            "时间到！搞定",
             "太太太丝滑",
+            "简直了！丝滑",
             "你赢了",
             "胜利",
-            "You won",
+            "opponent resigned",
+            "opponent quit",
+            "opponent ran out of time",
+            "opponent timed out",
+            "clocked ’em",
+            "clocked 'em",
+            "smooooth",
+            "very slick",
+            "you won",
+            "you checkmated",
+            "adversaire a abandonné",
+            "adversaire a quitté",
+            "temps est écoulé pour ton adversaire",
+            "adversaire en pls",
+            "tu as gagné",
+            "tu as remporté",
+            "tu as fait échec et mat",
+            "joliii",
         )
     ):
         return "win"
-    if any(k in text for k in ("你超时了", "你认输", "你输了", "Timeout", "You lost", "You resigned")):
+
+    # 2) Explicit losses (check checkmated/timeout/resigned BEFORE generic 'checkmate'/'将杀')
+    if any(
+        k in low
+        for k in (
+            "你超时了",
+            "你已超时",
+            "超时了",
+            "超时！",
+            "你被将杀",
+            "被将杀",
+            "奥斯卡将杀成功",
+            "你认输",
+            "已认输",
+            "这局认输了",
+            "认输了",
+            "你输了",
+            "输得很有风采",
+            "下回再战",
+            "you took too long",
+            "you ran out of time",
+            "outta time",
+            "clocked.",
+            "timeout",
+            "you were checkmated",
+            "you got checkmated",
+            "oscar checkmated you",
+            "match resigned",
+            "you resigned",
+            "you lost",
+            "lost with style",
+            "come back for another match",
+            "tu as mis trop de temps",
+            "le temps est écoulé",
+            "temps écoulé",
+            "en pls",
+            "ton adversaire a fait échec et mat",
+            "oscar a fait échec et mat",
+            "partie abandonnée",
+            "abandon",
+            "tu as perdu",
+            "perdu avec style",
+            "reviens vite pour une autre partie",
+        )
+    ):
         return "loss"
-    if any(k in text for k in ("平局", "Draw", "Stalemate")):
+
+    # 3) Draws & canceled matches
+    if any(
+        k in low
+        for k in (
+            "这局和了",
+            "和了？",
+            "平局",
+            "和棋",
+            "和局",
+            "逼和",
+            "僵局",
+            "此对局已取消",
+            "that's a draw",
+            "that’s a draw",
+            "it's a draw",
+            "it’s a draw",
+            "drawn?",
+            "draws aren",
+            "stalemate",
+            "match has been canceled",
+            "c'est une nulle",
+            "c’est une nulle",
+            "match nul",
+            "une nulle",
+            "égalité",
+            "pat !",
+            "pat\xa0!",
+            "c'est un pat",
+            "c’est un pat",
+            "partie a été annulée",
+        )
+    ) or re.search(r"\b(draw|nulle)\b", low):
         return "draw"
-    if any(k in text for k in ("将杀", "赢", "Checkmate")):
+
+    # 4) Generic checkmate / win
+    if any(k in low for k in ("将杀", "赢", "checkmate", "échec et mat")):
         return "win"
     if "输" in text:
         return "loss"
-    if last_score.startswith("mate ") and not last_score.startswith("mate -"):
+    if last_score.startswith("mate -"):
+        return "loss"
+    if last_score.startswith("mate "):
         return "win"
     if last_score.startswith("cp "):
         try:
@@ -856,7 +1241,7 @@ class DuolingoAutoPlayer:
                     continue
                 if (
                     ui_state == "GAME_OVER_OVERLAY"
-                    and screen.find_element(("继续", "Continue", "再来一次", "Rematch", "晒一晒", "复盘对局"), role="button") is None
+                    and screen.find_element(GAME_OVER_END_BUTTON_LABELS, role="button") is None
                     and unknown_streak < 2
                 ):
                     unknown_streak += 1

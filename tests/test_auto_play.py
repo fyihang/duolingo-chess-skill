@@ -113,8 +113,16 @@ class TestUIStateMachine(unittest.TestCase):
         opp_resigned = parse_screen('[34] text "你的对手认输了！" @386,2147\n[33] button "继续" @669,2310\n')
         self.assertEqual(ap.infer_game_outcome(opp_resigned, "cp 1060"), "win")
 
+        checkmated_loss = parse_screen('[34] text "你被将杀了！" @386,2147\n[33] button "继续" @669,2310\n')
+        self.assertEqual(ap.infer_game_outcome(checkmated_loss, "mate -1"), "loss")
+
+        draw_zh = parse_screen('[34] text "这局和了" @386,2147\n[33] button "继续" @669,2310\n')
+        self.assertEqual(ap.detect_ui_state(draw_zh), "GAME_OVER_OVERLAY")
+        self.assertEqual(ap.infer_game_outcome(draw_zh, "cp 0"), "draw")
+
         mate_win = parse_screen('[30] button "继续" @585,2310\n')
         self.assertEqual(ap.infer_game_outcome(mate_win, "mate 1"), "win")
+        self.assertEqual(ap.infer_game_outcome(mate_win, "mate -1"), "loss")
 
     def test_arg_parser_defaults(self) -> None:
         args = ap.build_arg_parser().parse_args(["--games", "3", "--mode", "oscar", "--human-delay", "0.2,0.8"])
@@ -222,6 +230,84 @@ class TestUIStateMachine(unittest.TestCase):
             'ocr "真棒！" @238,2120\n'
         )
         self.assertIsNone(ap.select_post_game_button(screen))
+
+    def test_multilingual_en_and_fr_ui_states_and_outcomes(self) -> None:
+        # French lobby with official APK strings (Jouer contre quelqu'un / C'EST PARTI / Historique)
+        fr_lobby = parse_screen(
+            "screen 1170x2532 · app: Duolingo (com.duolingo.DuolingoMobile) · portrait · keyboard hidden\n"
+            '[12] button "Jouer contre Oscar" @585,1154\n'
+            '[14] button "Jouer contre quelqu\'un" @585,1664 selected\n'
+            '[15] button "COMMENCER LA PARTIE +30 XP" @585,1900\n'
+            '[18] button "Revoir" @986,2293\n'
+        )
+        self.assertEqual(ap.detect_ui_state(fr_lobby), "LOBBY")
+
+        # French cooldown & time parsing
+        fr_cd = parse_screen(
+            "screen 1170x2532 · app: Duolingo (com.duolingo.DuolingoMobile) · portrait · keyboard hidden\n"
+            '[36] text "Tu as abandonné trop de parties, merci de patienter" @585,1673\n'
+            '[233] text "14:22 restantes" @636,1868\n'
+            '[25] button "Annuler" @585,2310\n'
+        )
+        self.assertEqual(ap.detect_ui_state(fr_cd), "COOLDOWN")
+        self.assertEqual(ap.extract_cooldown_seconds(fr_cd), 14 * 60 + 22)
+
+        # EN & FR promotion headers inside board (longer than 12 chars!)
+        fr_promo = parse_screen(
+            "screen 1170x2532 · app: Duolingo (com.duolingo.DuolingoMobile) · portrait · keyboard hidden\n"
+            'ocr "Promotion du pion" @645,1086\n'
+        )
+        self.assertIsNotNone(ap.find_promotion_header(fr_promo, board_y0=826, board_size=1170))
+        en_promo = parse_screen(
+            "screen 1170x2532 · app: Duolingo (com.duolingo.DuolingoMobile) · portrait · keyboard hidden\n"
+            'ocr "Pawn promotion" @645,1086\n'
+        )
+        self.assertIsNotNone(ap.find_promotion_header(en_promo, board_y0=826, board_size=1170))
+
+        # EN & FR win / loss / draw outcomes (must disambiguate checkmate vs checkmated & opponent timeout vs self timeout)
+        fr_win = parse_screen('[34] text "Ton adversaire a abandonné !" @386,2147\n[33] button "Continuer" @669,2310\n')
+        self.assertEqual(ap.infer_game_outcome(fr_win, "cp 0"), "win")
+        fr_opp_to = parse_screen('[34] text "Le temps est écoulé pour ton adversaire !" @386,2147\n[33] button "Continuer" @669,2310\n')
+        self.assertEqual(ap.infer_game_outcome(fr_opp_to, "cp 0"), "win")
+        fr_loss = parse_screen('[34] text "Ton adversaire a fait échec et mat !" @386,2147\n[33] button "Continuer" @669,2310\n')
+        self.assertEqual(ap.infer_game_outcome(fr_loss, "cp 0"), "loss")
+        fr_draw = parse_screen('[34] text "C\'est une nulle." @386,2147\n[33] button "Continuer" @669,2310\n')
+        self.assertEqual(ap.detect_ui_state(fr_draw), "GAME_OVER_OVERLAY")
+        self.assertEqual(ap.infer_game_outcome(fr_draw, "cp 0"), "draw")
+        en_loss = parse_screen('[34] text "Oscar checkmated you!" @386,2147\n[33] button "Continue" @669,2310\n')
+        self.assertEqual(ap.infer_game_outcome(en_loss, "cp 0"), "loss")
+        en_draw = parse_screen('[34] text "That\'s a draw." @386,2147\n[33] button "Continue" @669,2310\n')
+        self.assertEqual(ap.infer_game_outcome(en_draw, "cp 0"), "draw")
+
+        # Super upsell trap must NEVER click "CLAIM FREE SUPER" / "领取免费 Super" over "NO THANKS" / "不，谢谢"
+        upsell_en = parse_screen(
+            "screen 1170x2532 · app: Duolingo (com.duolingo.DuolingoMobile) · portrait · keyboard hidden\n"
+            '[10] button "CLAIM FREE SUPER" @585,2142\n'
+            '[11] button "NO THANKS" @585,2310\n'
+        )
+        btn_en = ap.select_post_game_button(upsell_en)
+        self.assertIsNotNone(btn_en)
+        self.assertEqual(btn_en.ref, 11)
+
+        # Friend streak nudge popup must pick "不要提醒..." and never "提醒一下"
+        nudge_zh = parse_screen(
+            "screen 1170x2532 · app: Duolingo (com.duolingo.DuolingoMobile) · portrait · keyboard hidden\n"
+            '[59] button "提醒一下" @585,2142\n'
+            '[60] button "不要提醒\u200eMr Magic\u200e" @585,2310\n'
+        )
+        btn_nudge = ap.select_post_game_button(nudge_zh)
+        self.assertIsNotNone(btn_nudge)
+        self.assertEqual(btn_nudge.ref, 60)
+
+        # 434-day streak celebration ("棒棒哒") must be clicked while avoiding "分享"
+        streak_zh = parse_screen(
+            "screen 1170x2532 · app: Duolingo (com.duolingo.DuolingoMobile) · portrait · keyboard hidden\n"
+            '[52] button "分享" @125,2310\n'
+            '[53] button "\u200e钗头凤\u200e棒棒哒！" @674,2310\n'
+        )
+        btn_streak = ap.select_post_game_button(streak_zh)
+        self.assertIsNotNone(btn_streak)
+        self.assertEqual(btn_streak.ref, 53)
 
 
 if __name__ == "__main__":

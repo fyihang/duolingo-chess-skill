@@ -356,7 +356,7 @@ POST_GAME_BUTTON_PRIORITIES = (
     "Fermer",
 )
 POST_GAME_AVOID = (
-    # ZH — review / share / rematch / nudge / paid upsells
+    # ZH — review / share / rematch / nudge / paid upsells / ad CTAs
     "复盘",
     "晒一晒",
     "晒一下",
@@ -369,6 +369,18 @@ POST_GAME_AVOID = (
     "领取免费",
     "领取优惠",
     "领取体验",
+    "用 super",
+    "super duolingo",
+    "duolingo max",
+    "立即升级",
+    "开启免费",
+    "开始免费",
+    "继续观看",
+    "继续试玩",
+    "下载",
+    "安装",
+    "了解详情",
+    "查看详情",
     # EN
     "Review",
     "Share",
@@ -381,7 +393,18 @@ POST_GAME_AVOID = (
     "Nudge",
     "Claim free super",
     "Claim offer",
+    "Skip ads",
+    "Skip the ads",
+    "Get super",
+    "Try super",
+    "Try max",
+    "Start free",
+    "Try free",
     "Try for",
+    "Continue playing",
+    "Download",
+    "Install",
+    "Learn more",
     # FR
     "Revoir",
     "Revois",
@@ -393,10 +416,68 @@ POST_GAME_AVOID = (
     "Rejouer",
     "Réveiller",
     "Activer super",
+    "Supprime les pubs",
     "profite de l'offre",
     "profite de l’offre",
     "Essaie pour",
+    "Poursuivre la lecture",
+    "Télécharger",
+    "Installer",
 )
+
+# Third-party interstitial / video ad detection & safe top-corner skip/close rules
+AD_SCREEN_SIGNALS = (
+    "后可跳过",
+    "秒后可跳过",
+    "skip after",
+    "passer après",
+    "ads by",
+    "google ads",
+    "sponsored",
+    "穿山甲",
+    "优量汇",
+    "快手联盟",
+    "摇一摇",
+    "扭一扭",
+    "立即下载",
+    "免费下载",
+    "立即安装",
+    "立即体验",
+    "了解详情",
+    "查看详情",
+    "继续观看",
+    "继续试玩",
+    "open in app store",
+    "app store",
+    "download now",
+    "install now",
+)
+AD_HOUSE_EXCEPTIONS = (
+    "用 super 跳过广告",
+    "skip ads with super",
+    "supprime les pubs avec super",
+    "可移除广告",
+)
+AD_COUNTDOWN_RE = re.compile(r"(\d+\s*[s秒]?\s*后|after\s*\d+|après\s*\d+|\b\d+\s*s\b)", re.I)
+AD_SKIP_EXACT_LABELS = (
+    "跳过",
+    "跳过广告",
+    "关闭",
+    "关闭广告",
+    "skip",
+    "skip ad",
+    "skip video",
+    "close",
+    "close ad",
+    "dismiss",
+    "passer",
+    "fermer",
+    "×",
+    "✕",
+    "✖",
+    "x",
+)
+AD_STORE_SHEET_DONE_LABELS = ("完成", "done", "取消", "cancel", "fermer")
 
 PROMO_LABEL_MAP = {
     "q": ("后", "皇后", "Queen", "Dame", "Reine"),
@@ -489,6 +570,76 @@ def find_promotion_header(
     return None
 
 
+def is_ad_screen(screen: ParsedScreen) -> bool:
+    """Return True when a third-party interstitial/video ad or App Store sheet is on screen."""
+    # Never misclassify Duolingo's own lobby, active board, or Super house-ad screen
+    if screen.find_element(START_MATCH_LABELS, role="button") is not None:
+        return False
+    if screen.contains_any(AD_HOUSE_EXCEPTIONS):
+        return False
+    if screen.contains_any(AD_SCREEN_SIGNALS):
+        return True
+    # Standalone short "广告" / "Ad" badge in top area without Duolingo chess controls
+    sh = screen.screen_h or 2532
+    has_duolingo_nav = (
+        screen.find_element(CHESS_TAB_LABELS, role="button") is not None
+        or screen.find_element(EXIT_MATCH_LABELS, role="button") is not None
+    )
+    if not has_duolingo_nav:
+        for txt in screen.all_texts():
+            t = txt.strip().lower()
+            if t in ("广告", "ad", "ads", "publicité"):
+                return True
+        for item in screen.ocr:
+            if item.y <= sh * 0.22 and item.clean_text.strip().lower() in ("广告", "ad", "ads"):
+                return True
+    return False
+
+
+def select_ad_dismiss_button(screen: ParsedScreen) -> Optional[UIElement]:
+    """Find ONLY a safe top-corner skip/close button on an ad screen; never tap ad body CTAs."""
+    sh = screen.screen_h or 2532
+    top_band_y = sh * 0.18
+
+    def _is_safe_skip_label(raw_label: str) -> bool:
+        lbl = strip_bidi(raw_label).strip().lower()
+        if not lbl or len(lbl) > 12:
+            return False
+        if AD_COUNTDOWN_RE.search(lbl):
+            return False
+        if any(bad.lower() in lbl for bad in POST_GAME_AVOID):
+            return False
+        return lbl in AD_SKIP_EXACT_LABELS
+
+    # 1) Accessibility close/skip buttons in the top band (never touch mid/bottom ad CTAs)
+    for el in screen.elements:
+        if el.role != "button" or el.disabled:
+            continue
+        if el.has_coords and el.y > top_band_y:
+            continue
+        if _is_safe_skip_label(el.clean_label):
+            return el
+
+    # 2) In-app StoreKit sheet (App Store overlay) top-bar "完成"/"Done"/"取消"
+    if screen.contains_any(("app store", "立即下载", "免费下载", "获取", "install now")):
+        for el in screen.elements:
+            if el.role != "button" or el.disabled:
+                continue
+            if el.has_coords and el.y > sh * 0.14:
+                continue
+            if el.clean_label.strip().lower() in AD_STORE_SHEET_DONE_LABELS:
+                return el
+
+    # 3) Top-band OCR skip/close text (strictly y <= top_band_y so ad creative text is never tapped)
+    for item in screen.ocr:
+        if item.y > top_band_y:
+            continue
+        if _is_safe_skip_label(item.clean_text):
+            return UIElement(ref=-1, role="ocr", label=item.text, x=item.x, y=item.y)
+
+    return None
+
+
 def detect_ui_state(screen: ParsedScreen) -> str:
     """Classify the current Duolingo screen into a coarse automation state."""
     if screen.contains_any(COOLDOWN_SIGNALS):
@@ -498,6 +649,9 @@ def detect_ui_state(screen: ParsedScreen) -> str:
     has_start_match = screen.find_element(START_MATCH_LABELS, role="button") is not None
     if not has_exit and screen.contains_any(LOBBY_SIGNALS) and has_start_match:
         return "LOBBY"
+
+    if is_ad_screen(screen):
+        return "AD_SCREEN"
 
     if not has_exit and screen.contains_any(PUZZLE_HOME_SIGNALS):
         return "PUZZLE_HOME"
@@ -937,8 +1091,8 @@ class DuolingoAutoPlayer:
             return self.pinky.tap(ref=target.ref, settle_ms=settle_ms, intent=intent)
         return self.pinky.tap(x=target.x, y=target.y, settle_ms=settle_ms, intent=intent)
 
-    def ensure_in_chess_lobby(self, max_steps: int = 18) -> ParsedScreen:
-        """Launch Duolingo, dismiss popups, and navigate to the Chess match lobby."""
+    def ensure_in_chess_lobby(self, max_steps: int = 28) -> ParsedScreen:
+        """Launch Duolingo, dismiss popups/ads safely, and navigate to the Chess match lobby."""
         tr = self.pinky.observe()
         screen = tr.parsed_screen()
         self._update_screen_size(screen)
@@ -955,6 +1109,20 @@ class DuolingoAutoPlayer:
             state = detect_ui_state(screen)
             if state in ("LOBBY", "MATCH_ACTIVE"):
                 return screen
+            if state == "AD_SCREEN":
+                ad_btn = select_ad_dismiss_button(screen)
+                if ad_btn:
+                    self.log(f"Skipping/closing ad via safe top button '{ad_btn.clean_label}'...")
+                    tr = self._tap_ui_target(ad_btn, intent=f"Close ad: {ad_btn.clean_label}")
+                    screen = tr.parsed_screen()
+                    self._update_screen_size(screen)
+                    continue
+                self.log("Ad playing / countdown active — waiting safely without clicking ad body...")
+                time.sleep(2.0)
+                tr = self.pinky.observe(ocr=True)
+                screen = tr.parsed_screen()
+                self._update_screen_size(screen)
+                continue
             if state == "COOLDOWN":
                 cancel = screen.find_element(CANCEL_LABELS, role="button")
                 if cancel:
@@ -1060,9 +1228,21 @@ class DuolingoAutoPlayer:
         if detect_ui_state(screen) == "LOBBY":
             return "LOBBY", screen
 
-        # Wait up to 35s for match board ("退出") or cooldown notice
+        # Wait up to 35s for match board ("退出"/Quit/Quitter) or cooldown notice (Pinky max 10 items in `any`)
+        wait_any = [
+            "退出",
+            "Quit",
+            "Quitter",
+            "Resign",
+            "Abandonner",
+            "弃局",
+            "abandoned",
+            "abandonné",
+            "unavailable",
+            "disponibles",
+        ]
         tr = self.pinky.wait_for(
-            any_texts=list(EXIT_MATCH_LABELS) + list(COOLDOWN_SIGNALS),
+            any_texts=wait_any,
             timeout_ms=35000,
         )
         screen = tr.parsed_screen()
@@ -1365,17 +1545,30 @@ class DuolingoAutoPlayer:
             duration_sec=time.monotonic() - t0,
         )
 
-    def dismiss_post_game_to_lobby(self, max_taps: int = 10) -> None:
-        """Click through victory/rank/leaderboard/reward popups until back in lobby."""
+    def dismiss_post_game_to_lobby(self, max_taps: int = 24) -> None:
+        """Click through victory/rank/leaderboard/reward popups and skip ads safely until back in lobby."""
         for _ in range(max_taps):
             if self.stop_requested:
                 return
-            tr = self.pinky.observe(wait_ms=800)
+            tr = self.pinky.observe(wait_ms=800, ocr=True)
             screen = tr.parsed_screen()
             self._update_screen_size(screen)
+            if screen.bundle_id and screen.bundle_id != DUOLINGO_BUNDLE_ID:
+                self.log(f"Unexpected app '{screen.bundle_id}' (possible ad redirect) — returning to Duolingo...")
+                self.pinky.launch(DUOLINGO_BUNDLE_ID, intent="Return to Duolingo from ad")
+                continue
             state = detect_ui_state(screen)
             if state == "LOBBY":
                 return
+            if state == "AD_SCREEN":
+                ad_btn = select_ad_dismiss_button(screen)
+                if ad_btn:
+                    self.log(f"Ad dismiss tap: '{ad_btn.clean_label}'")
+                    self._tap_ui_target(ad_btn, intent=f"Close ad: {ad_btn.clean_label}")
+                    continue
+                self.log("Waiting for ad countdown to finish (not tapping ad creative)...")
+                time.sleep(2.0)
+                continue
             btn = select_post_game_button(screen)
             if btn:
                 self.log(f"Post-game tap: '{btn.clean_label}'")

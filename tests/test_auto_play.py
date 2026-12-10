@@ -309,6 +309,41 @@ class TestUIStateMachine(unittest.TestCase):
         self.assertIsNotNone(btn_streak)
         self.assertEqual(btn_streak.ref, 53)
 
+    def test_ad_screen_safety_and_super_house_ad_avoidance(self) -> None:
+        # 1) Third-party video ad during countdown: must detect AD_SCREEN and NOT click anything
+        ad_countdown = parse_screen(
+            "screen 1170x2532 · app: Duolingo (com.duolingo.DuolingoMobile) · portrait · keyboard hidden\n"
+            '[1] button "5s后可跳过" @1020,140\n'
+            '[2] button "立即下载" @585,2200\n'
+            'ocr "继续观看" @585,1500\n'
+            'ocr "立即领取" @585,1800\n'
+        )
+        self.assertEqual(ap.detect_ui_state(ad_countdown), "AD_SCREEN")
+        self.assertIsNone(ap.select_ad_dismiss_button(ad_countdown))
+
+        # 2) Third-party video ad after countdown finishes: ONLY click top-corner "跳过", ignore mid/bottom CTAs
+        ad_skippable = parse_screen(
+            "screen 1170x2532 · app: Duolingo (com.duolingo.DuolingoMobile) · portrait · keyboard hidden\n"
+            '[1] button "跳过" @1040,140\n'
+            '[2] button "立即下载" @585,2200\n'
+            'ocr "立即领取" @585,1800\n'
+        )
+        self.assertEqual(ap.detect_ui_state(ad_skippable), "AD_SCREEN")
+        skip_btn = ap.select_ad_dismiss_button(ad_skippable)
+        self.assertIsNotNone(skip_btn)
+        self.assertEqual(skip_btn.ref, 1)
+
+        # 3) Duolingo Super house ad: must NEVER click "用 Super 跳过广告！", must click "不，谢谢"
+        super_house_ad = parse_screen(
+            "screen 1170x2532 · app: Duolingo (com.duolingo.DuolingoMobile) · portrait · keyboard hidden\n"
+            '[10] button "用 Super 跳过广告！" @585,2142\n'
+            '[11] button "不，谢谢" @585,2310\n'
+        )
+        self.assertEqual(ap.detect_ui_state(super_house_ad), "POST_GAME_DIALOG")
+        decline = ap.select_post_game_button(super_house_ad)
+        self.assertIsNotNone(decline)
+        self.assertEqual(decline.ref, 11)
+
 
 if __name__ == "__main__":
     unittest.main()
